@@ -135,7 +135,7 @@ jobs:
             package.json \
             app/layout.tsx \
             app/share/\[token\]/page.tsx \
-            components/layout/sidebar.tsx \
+            components/layout/header.tsx \
             components/review/review-provider.tsx \
             components/review/comment-panel.tsx \
             components/share/folder-share-viewer.tsx \
@@ -150,9 +150,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test
+        run: pnpm test
+
       - name: Type check
         run: pnpm exec tsc --noEmit
-        continue-on-error: true
 
       - name: Build
         run: pnpm build
