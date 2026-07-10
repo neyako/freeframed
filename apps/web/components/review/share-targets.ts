@@ -1,4 +1,4 @@
-import type { SharePermission, Team } from "@/types";
+import type { SharePermission } from "@/types";
 
 export type ShareVisibility = "public" | "secure";
 
@@ -6,10 +6,6 @@ export type ShareTarget =
   | { readonly kind: "asset"; readonly id: string }
   | { readonly kind: "folder"; readonly id: string }
   | { readonly kind: "project"; readonly id: string; readonly name?: string };
-
-export type PeopleShareTarget =
-  | { readonly kind: "asset"; readonly id: string }
-  | { readonly kind: "folder"; readonly id: string };
 
 export interface ShareListEnvelope {
   readonly share_links: readonly ShareLinkCandidate[];
@@ -58,18 +54,4 @@ export function previewShareLinkPatch(
     ...linkUpdates,
     ...(password !== undefined ? { has_password: password.length > 0 } : {}),
   };
-}
-
-export interface DirectShare {
-  readonly id: string;
-  readonly asset_id?: string | null;
-  readonly folder_id?: string | null;
-  readonly shared_with_user_id: string | null;
-  readonly shared_with_team_id?: string | null;
-  readonly permission: SharePermission;
-  readonly created_at?: string;
-}
-
-export interface TeamsResponse {
-  readonly teams: readonly Team[];
 }

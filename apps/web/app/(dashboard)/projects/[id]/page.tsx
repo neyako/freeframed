@@ -1121,14 +1121,12 @@ export default function ProjectDetailPage() {
                 <SharePanel
                   target={{ kind: "folder", id: activeShare.id }}
                   projectId={projectId}
-                  withPeople
                 />
               )}
               {activeShare?.kind === "asset" && (
                 <SharePanel
                   target={{ kind: "asset", id: activeShare.id }}
                   projectId={projectId}
-                  withPeople
                 />
               )}
               {activeShare?.kind === "bulk" && (

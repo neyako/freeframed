@@ -1,13 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { ChevronDown, Share2, Users } from "lucide-react";
+import { Share2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { DirectTab } from "./share-direct-panel";
 import { SingleLinkSection } from "./share-link-section";
-import type { PeopleShareTarget, ShareTarget } from "./share-targets";
+import type { ShareTarget } from "./share-targets";
 
 export { BulkSharePanel } from "./share-bulk-panel";
 export type { ShareTarget } from "./share-targets";
@@ -15,47 +14,10 @@ export type { ShareTarget } from "./share-targets";
 interface SharePanelProps {
   readonly target: ShareTarget;
   readonly projectId?: string;
-  readonly withPeople?: boolean;
 }
 
-export function SharePanel({
-  target,
-  projectId,
-  withPeople = false,
-}: SharePanelProps) {
-  const [showPeople, setShowPeople] = React.useState(false);
-  const peopleTarget: PeopleShareTarget | null =
-    target.kind === "project" ? null : target;
-
-  return (
-    <SingleLinkSection target={target}>
-      {withPeople && peopleTarget && (
-        <>
-          <button
-            type="button"
-            onClick={() => setShowPeople((v) => !v)}
-            className="flex w-full items-center justify-between gap-3 border-b border-border-secondary px-5 py-[15px] font-mono text-[11px] uppercase tracking-[0.16em] text-text-secondary transition-colors hover:text-text-primary"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Users className="h-3.5 w-3.5" />
-              Invite people
-            </span>
-            <ChevronDown
-              className={cn(
-                "h-3.5 w-3.5 transition-transform",
-                showPeople && "rotate-180",
-              )}
-            />
-          </button>
-          {showPeople && (
-            <div className="border-b border-border-secondary px-5 py-4">
-              <DirectTab target={peopleTarget} orgId={projectId} />
-            </div>
-          )}
-        </>
-      )}
-    </SingleLinkSection>
-  );
+export function SharePanel({ target }: SharePanelProps) {
+  return <SingleLinkSection target={target} />;
 }
 
 interface ShareDialogProps {
@@ -133,7 +95,6 @@ export function ShareDialog({
           <SharePanel
             target={{ kind: "asset", id: assetId }}
             projectId={projectId}
-            withPeople
           />
         </div>
       )}

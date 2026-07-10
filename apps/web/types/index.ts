@@ -57,15 +57,6 @@ export interface User {
   deleted_at: string | null;
 }
 
-export interface Team {
-  id: string;
-  org_id: string;
-  name: string;
-  description: string | null;
-  created_at: string;
-  deleted_at: string | null;
-}
-
 export interface TeamMember {
   id: string;
   team_id: string;
@@ -359,17 +350,6 @@ export interface Collection {
   name: string;
   description: string | null;
   filter_rules: Record<string, unknown> | null;
-  created_by: string;
-  created_at: string;
-  deleted_at: string | null;
-}
-
-export interface CollectionShare {
-  id: string;
-  collection_id: string;
-  token: string;
-  permission: SharePermission;
-  expires_at: string | null;
   created_by: string;
   created_at: string;
   deleted_at: string | null;

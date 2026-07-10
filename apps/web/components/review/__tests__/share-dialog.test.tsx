@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,6 @@ import {
   assetShareListItem,
   bulkShareLink,
   createdShareLink,
-  directShare,
   folderShareLink,
   legacyProjectShareDetails,
   legacyProjectShareListItem,
@@ -46,12 +45,9 @@ describe("ShareDialog", () => {
   it("creates and edits one asset share link when no link exists", async () => {
     const user = userEvent.setup();
     const link = createdShareLink();
-    const share = directShare();
 
     mockedApi.get.mockImplementation(async (path: string) => {
       if (path === "/assets/asset-1/shares") return [];
-      if (path === "/assets/asset-1/direct-shares") return [share];
-      if (path === "/organizations/project-1/teams") return { teams: [] };
       return [];
     });
     mockedApi.post.mockImplementation(async (path: string) => {
@@ -93,12 +89,7 @@ describe("ShareDialog", () => {
     await user.click(screen.getByRole("button", { name: /^copy$/i }));
     expect(await screen.findByRole("button", { name: /^copied$/i })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /invite people/i }));
-
-    expect(screen.getByText(/share with user/i)).toBeInTheDocument();
-
     expect(mockedApi.get).toHaveBeenCalledWith("/assets/asset-1/shares");
-    expect(mockedApi.get).toHaveBeenCalledWith("/assets/asset-1/direct-shares");
     expect(mockedApi.post).toHaveBeenCalledWith("/assets/asset-1/share", {
       permission: "comment",
       allow_download: false,
@@ -116,22 +107,13 @@ describe("ShareDialog", () => {
         permission: "approve",
       });
     });
-
-    const userShare = screen.getByText(/share with user/i).closest("div");
-    expect(userShare).not.toBeNull();
-    expect(
-      within(userShare as HTMLElement).getByPlaceholderText("user@example.com"),
-    ).toBeInTheDocument();
   });
 
-  it("creates a folder single-link panel with folder people-share endpoints", async () => {
-    const user = userEvent.setup();
+  it("creates a folder single-link panel", async () => {
     const link = folderShareLink();
 
     mockedApi.get.mockImplementation(async (path: string) => {
       if (path === "/folders/folder-1/shares") return [];
-      if (path === "/folders/folder-1/direct-shares") return [];
-      if (path === "/organizations/project-1/teams") return { teams: [] };
       return [];
     });
     mockedApi.post.mockImplementation(async (path: string) => {
@@ -143,24 +125,16 @@ describe("ShareDialog", () => {
       <SharePanel
         target={{ kind: "folder", id: "folder-1" }}
         projectId="project-1"
-        withPeople
       />,
     );
 
     expect(await screen.findByText("Anyone with the link")).toBeInTheDocument();
     expect(screen.getByText(/\/share\/folder-token$/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /invite people/i })).toBeInTheDocument();
 
     expect(mockedApi.get).toHaveBeenCalledWith("/folders/folder-1/shares");
     expect(mockedApi.post).toHaveBeenCalledWith("/folders/folder-1/share", {
       permission: "view",
       allow_download: false,
-    });
-
-    await user.click(screen.getByRole("button", { name: /invite people/i }));
-
-    await waitFor(() => {
-      expect(mockedApi.get).toHaveBeenCalledWith("/folders/folder-1/direct-shares");
     });
   });
 
@@ -186,7 +160,6 @@ describe("ShareDialog", () => {
       <SharePanel
         target={{ kind: "project", id: "project-1", name: "Launch Film" }}
         projectId="project-1"
-        withPeople={false}
       />,
     );
 
@@ -233,7 +206,6 @@ describe("ShareDialog", () => {
       <SharePanel
         target={{ kind: "project", id: "project-1", name: "Launch Film" }}
         projectId="project-1"
-        withPeople={false}
       />,
     );
 
@@ -312,7 +284,6 @@ describe("ShareDialog", () => {
       <SharePanel
         target={{ kind: "asset", id: "asset-1" }}
         projectId="project-1"
-        withPeople={false}
       />,
     );
 
@@ -356,7 +327,6 @@ describe("ShareDialog", () => {
       <SharePanel
         target={{ kind: "asset", id: "asset-1" }}
         projectId="project-1"
-        withPeople={false}
       />,
     );
 
@@ -391,39 +361,5 @@ describe("ShareDialog", () => {
     await waitFor(() => {
       expect(mockedApi.post).not.toHaveBeenCalled();
     });
-  });
-
-  it("collapses people-invite by default and expands on toggle click", async () => {
-    const user = userEvent.setup();
-
-    mockedApi.get.mockImplementation(async (path: string) => {
-      if (path === "/assets/asset-1/shares") return [];
-      if (path === "/assets/asset-1/direct-shares") return [];
-      if (path === "/organizations/project-1/teams") return { teams: [] };
-      return [];
-    });
-    mockedApi.post.mockImplementation(async (path: string) => {
-      if (path === "/assets/asset-1/share") return createdShareLink();
-      return {};
-    });
-
-    render(
-      <SharePanel
-        target={{ kind: "asset", id: "asset-1" }}
-        projectId="project-1"
-        withPeople
-      />,
-    );
-
-    expect(await screen.findByText("Anyone with the link")).toBeInTheDocument();
-
-    expect(screen.queryByPlaceholderText("user@example.com")).not.toBeInTheDocument();
-
-    const toggleBtn = screen.getByRole("button", { name: /invite people/i });
-    expect(toggleBtn).toBeInTheDocument();
-
-    await user.click(toggleBtn);
-
-    expect(screen.getByPlaceholderText("user@example.com")).toBeInTheDocument();
   });
 });
