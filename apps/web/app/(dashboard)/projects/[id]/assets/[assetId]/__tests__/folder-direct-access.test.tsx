@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ReviewPage from '../page'
@@ -101,6 +101,12 @@ vi.mock('@/hooks/use-comments', () => ({
 vi.mock('@/hooks/use-page-title', () => ({ usePageTitle: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
 
+async function renderReviewPage(): Promise<void> {
+  await act(async () => {
+    render(<ReviewPage params={Promise.resolve({ id: 'project-1', assetId: 'asset-1' })} />)
+  })
+}
+
 describe('ReviewPage folder-direct access', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -117,9 +123,9 @@ describe('ReviewPage folder-direct access', () => {
     ['view', false],
     ['comment', true],
     ['approve', true],
-  ] as const)('maps %s grant without member fetch or privileged controls', (permission, canComment) => {
+  ] as const)('maps %s grant without member fetch or privileged controls', async (permission, canComment) => {
     mocks.permission = permission
-    render(<ReviewPage params={{ id: 'project-1', assetId: 'asset-1' }} />)
+    await renderReviewPage()
 
     expect(mocks.swrKeys).not.toContain('/projects/project-1/members')
     expect(mocks.swrKeys).toContain('/projects/project-1/assets')
@@ -133,9 +139,9 @@ describe('ReviewPage folder-direct access', () => {
 
   it.each(['loading', 'denied'] as const)(
     'does not expose privileged controls while project access is %s',
-    (projectState) => {
+    async (projectState) => {
       mocks.projectState = projectState
-      render(<ReviewPage params={{ id: 'project-1', assetId: 'asset-1' }} />)
+      await renderReviewPage()
 
       expect(screen.queryByText('New version')).not.toBeInTheDocument()
       expect(screen.queryByText('Download')).not.toBeInTheDocument()
@@ -144,26 +150,26 @@ describe('ReviewPage folder-direct access', () => {
     },
   )
 
-  it('renders access denied instead of loading forever when asset access fails', () => {
+  it('renders access denied instead of loading forever when asset access fails', async () => {
     mocks.reviewError = 'Access denied'
-    render(<ReviewPage params={{ id: 'project-1', assetId: 'asset-1' }} />)
+    await renderReviewPage()
 
     expect(screen.getByText(/access denied/i)).toBeInTheDocument()
     expect(screen.queryByText(/loading review/i)).not.toBeInTheDocument()
   })
 
-  it('does not fetch navigation collections when revoked project data is retained', () => {
+  it('does not fetch navigation collections when revoked project data is retained', async () => {
     mocks.projectState = 'denied-stale'
-    render(<ReviewPage params={{ id: 'project-1', assetId: 'asset-1' }} />)
+    await renderReviewPage()
 
     expect(screen.getByText(/access denied/i)).toBeInTheDocument()
     expect(mocks.swrKeys).not.toContain('/projects/project-1/folder-tree')
     expect(mocks.swrKeys).not.toContain('/projects/project-1/assets')
   })
 
-  it('shows approval controls to an eligible project reviewer', () => {
+  it('shows approval controls to an eligible project reviewer', async () => {
     mocks.projectState = 'member'
-    render(<ReviewPage params={{ id: 'project-1', assetId: 'asset-1' }} />)
+    await renderReviewPage()
 
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
