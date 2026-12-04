@@ -15,6 +15,7 @@ import {
   MessageSquare,
   PanelRightClose,
   PanelRightOpen,
+  X,
 } from 'lucide-react'
 import { cn, formatBytes } from '@/lib/utils'
 import { Wordmark } from '@/components/shared/wordmark'
@@ -22,8 +23,16 @@ import { avatarGray } from '@/lib/avatar'
 import { clearTokens } from '@/lib/auth'
 import { useBrandingStore } from '@/stores/branding-store'
 import { Linkified } from '@/components/review/linkified'
-import { API_URL, fetchDownloadUrl, handleDownload, triggerDownload } from './share-stream'
+import {
+  API_URL,
+  fetchDownloadUrl,
+  fetchWithRateLimitRetry,
+  handleDownload,
+  triggerDownload,
+  type RateLimitRetryOptions,
+} from './share-stream'
 import type {
+  ShareLinkAppearance,
   SharePermission,
   FolderShareAssetsResponse,
   FolderShareAssetItem,
@@ -44,7 +53,9 @@ const ShareReviewScreen = dynamic(
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const SHARE_GRID_COLS = 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
+const DOWNLOAD_ALL_PAGE_SIZE = 500
+const DOWNLOAD_TRIGGER_DELAY_MS = 800
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -57,6 +68,7 @@ interface FolderShareViewerProps {
   viewerName?: string | null
   permission: SharePermission
   allowDownload: boolean
+  appearance?: ShareLinkAppearance | null
   /** Watermark fallback text (viewer identity or link title); null = off */
   watermark: string | null
 }
@@ -71,6 +83,14 @@ function formatShortDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
+  })
+}
+
+function formatFullDate(dateStr: string): string {
+  return new Date(dateStr).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
   })
 }
 
@@ -93,48 +113,169 @@ function getAssetTypeIcon(assetType: string): React.ElementType {
 
 // ─── Download handler ─────────────────────────────────────────────────────────
 
-async function collectAllAssetsRecursive(
-  token: string,
-  folderId: string | null,
-  shareSession?: string | null,
-): Promise<{ id: string; name: string }[]> {
-  // Fetch assets + subfolders at this level, then recurse into subfolders.
-  const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
-  const folderParam = folderId ? `folder_id=${folderId}&` : ''
-  try {
-    const res = await fetch(`${API_URL}/share/${token}/assets?${folderParam}page=1&per_page=500${sp}`, {
-      credentials: 'include',
-    })
-    if (!res.ok) return []
-    const data = await res.json() as { assets?: { id: string; name: string }[]; subfolders?: { id: string }[] }
-    const items: { id: string; name: string }[] = (data.assets ?? []).map((a) => ({ id: a.id, name: a.name }))
-    const subfolders = data.subfolders ?? []
-    for (const sub of subfolders) {
-      const nested = await collectAllAssetsRecursive(token, sub.id, shareSession)
-      items.push(...nested)
-    }
-    return items
-  } catch {
-    return []
-  }
+export interface DownloadAllResult {
+  readonly attempted: number
+  readonly downloaded: number
+  readonly failedAssets: { id: string; name: string }[]
+  readonly traversalFailed: boolean
 }
 
-async function handleDownloadAll(
+export interface DownloadAllOptions extends RateLimitRetryOptions {
+  readonly downloadDelayMs?: number
+  readonly trigger?: (url: string) => void
+}
+
+function defaultDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export async function collectAllAssetsRecursive(
   token: string,
   folderId: string | null,
   shareSession?: string | null,
-) {
-  // Recursively collect all assets (including those in subfolders),
-  // pre-fetch presigned URLs in parallel, then trigger downloads
-  // sequentially with a delay so the browser doesn't block them.
-  const allAssets = await collectAllAssetsRecursive(token, folderId, shareSession)
-  const urls = await Promise.all(
-    allAssets.map((a) => fetchDownloadUrl(token, a.id, shareSession)),
+  retryOpts?: RateLimitRetryOptions,
+  visitedFolders = new Set<string>(),
+): Promise<{ id: string; name: string }[]> {
+  const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
+  const folderParam = folderId ? `folder_id=${folderId}&` : ''
+  const visitKey = folderId ?? '__root__'
+  if (visitedFolders.has(visitKey)) return []
+  visitedFolders.add(visitKey)
+
+  const fetchPage = async (
+    assetPage: number,
+    assetPerPage: number,
+    subfolderPage: number,
+    subfolderPerPage: number,
+  ): Promise<FolderShareAssetsResponse> => {
+    const url =
+      `${API_URL}/share/${token}/assets?${folderParam}` +
+      `page=${assetPage}&per_page=${assetPerPage}` +
+      `&subfolder_page=${subfolderPage}&subfolder_per_page=${subfolderPerPage}${sp}`
+    const res = await fetchWithRateLimitRetry(url, { credentials: 'include' }, retryOpts)
+    if (!res.ok) {
+      throw new Error(`Failed to list folder contents (${res.status})`)
+    }
+    return (await res.json()) as FolderShareAssetsResponse
+  }
+
+  const first = await fetchPage(1, DOWNLOAD_ALL_PAGE_SIZE, 1, DOWNLOAD_ALL_PAGE_SIZE)
+  const items: { id: string; name: string }[] = []
+  const seenAssetIds = new Set<string>()
+  const appendAssets = (batch: FolderShareAssetItem[] | undefined) => {
+    for (const a of batch ?? []) {
+      if (seenAssetIds.has(a.id)) continue
+      seenAssetIds.add(a.id)
+      items.push({ id: a.id, name: a.name })
+    }
+  }
+  appendAssets(first.assets)
+
+  // Follow asset continuation pages when a folder holds more than DOWNLOAD_ALL_PAGE_SIZE assets.
+  let assetPage = 1
+  const totalAssets = first.total ?? items.length
+  while (items.length < totalAssets) {
+    assetPage += 1
+    const next = await fetchPage(assetPage, DOWNLOAD_ALL_PAGE_SIZE, 1, 1)
+    if (!next.assets || next.assets.length === 0) break
+    const before = items.length
+    appendAssets(next.assets)
+    if (items.length === before) break
+  }
+
+  // Follow subfolder continuation pages so folders beyond the 500-child page boundary are included.
+  const subfolders: { id: string }[] = []
+  const seenSubfolderIds = new Set<string>()
+  const appendSubfolders = (batch: FolderShareSubfolder[] | undefined) => {
+    for (const sf of batch ?? []) {
+      if (seenSubfolderIds.has(sf.id)) continue
+      seenSubfolderIds.add(sf.id)
+      subfolders.push({ id: sf.id })
+    }
+  }
+  appendSubfolders(first.subfolders)
+
+  let subfolderPage = 1
+  let hasMoreSubfolders = Boolean(
+    first.has_more_subfolders ||
+      (first.subfolders_total != null && subfolders.length < first.subfolders_total),
   )
-  for (const url of urls) {
-    if (!url) continue
-    triggerDownload(url)
-    await new Promise((r) => setTimeout(r, 800))
+  while (hasMoreSubfolders) {
+    subfolderPage += 1
+    const next = await fetchPage(1, 1, subfolderPage, DOWNLOAD_ALL_PAGE_SIZE)
+    if (!next.subfolders || next.subfolders.length === 0) break
+    const before = subfolders.length
+    appendSubfolders(next.subfolders)
+    if (subfolders.length === before) break
+    hasMoreSubfolders = Boolean(
+      next.has_more_subfolders ||
+        (next.subfolders_total != null && subfolders.length < next.subfolders_total),
+    )
+  }
+
+  for (const sub of subfolders) {
+    const nested = await collectAllAssetsRecursive(
+      token,
+      sub.id,
+      shareSession,
+      retryOpts,
+      visitedFolders,
+    )
+    for (const item of nested) {
+      if (seenAssetIds.has(item.id)) continue
+      seenAssetIds.add(item.id)
+      items.push(item)
+    }
+  }
+
+  return items
+}
+
+export async function handleDownloadAll(
+  token: string,
+  folderId: string | null,
+  shareSession?: string | null,
+  opts: DownloadAllOptions = {},
+): Promise<DownloadAllResult> {
+  const sleep = opts.sleep ?? defaultDelay
+  const trigger = opts.trigger ?? triggerDownload
+  const downloadDelayMs = opts.downloadDelayMs ?? DOWNLOAD_TRIGGER_DELAY_MS
+  const retryOpts: RateLimitRetryOptions = {
+    maxRetries: opts.maxRetries,
+    sleep,
+  }
+
+  let allAssets: { id: string; name: string }[]
+  try {
+    allAssets = await collectAllAssetsRecursive(token, folderId, shareSession, retryOpts)
+  } catch {
+    return { attempted: 0, downloaded: 0, failedAssets: [], traversalFailed: true }
+  }
+
+  // Fetch download URLs sequentially right before triggering each download so
+  // concurrency stays bounded at 1, downloads start immediately, and the
+  // 800ms browser pacing delay keeps traffic below the 120/min stream limit.
+  const failedAssets: { id: string; name: string }[] = []
+  let downloaded = 0
+  for (let i = 0; i < allAssets.length; i++) {
+    const asset = allAssets[i]
+    const url = await fetchDownloadUrl(token, asset.id, shareSession, undefined, retryOpts)
+    if (!url) {
+      failedAssets.push(asset)
+      continue
+    }
+    trigger(url)
+    downloaded += 1
+    if (i < allAssets.length - 1 && downloadDelayMs > 0) {
+      await sleep(downloadDelayMs)
+    }
+  }
+
+  return {
+    attempted: allAssets.length,
+    downloaded,
+    failedAssets,
+    traversalFailed: false,
   }
 }
 
@@ -211,9 +352,23 @@ interface AssetGridCardProps {
   isSelected: boolean
   onSelect: (asset: FolderShareAssetItem) => void
   onOpen: (asset: FolderShareAssetItem) => void
+  aspectClass?: string
+  thumbnailScale?: 'fit' | 'fill'
+  showCardInfo?: boolean
 }
 
-function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, onSelect, onOpen }: AssetGridCardProps) {
+function AssetGridCard({
+  asset,
+  allowDownload,
+  token,
+  shareSession,
+  isSelected,
+  onSelect,
+  onOpen,
+  aspectClass = 'aspect-[16/10]',
+  thumbnailScale = 'fill',
+  showCardInfo = true,
+}: AssetGridCardProps) {
   const TypeIcon = getAssetTypeIcon(asset.asset_type)
   const [imgError, setImgError] = React.useState(false)
 
@@ -230,13 +385,16 @@ function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, 
       onDoubleClick={() => onOpen(asset)}
     >
       {/* Thumbnail */}
-      <div className="aspect-[16/10] w-full relative overflow-hidden bg-bg-tertiary">
+      <div className={cn(aspectClass, 'w-full relative overflow-hidden bg-bg-tertiary')}>
         {asset.thumbnail_url && !imgError ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={asset.thumbnail_url}
             alt={asset.name}
-            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+            className={cn(
+              'h-full w-full transition-transform duration-200 group-hover:scale-[1.02]',
+              thumbnailScale === 'fit' ? 'object-contain' : 'object-cover',
+            )}
             onError={() => setImgError(true)}
           />
         ) : (
@@ -280,14 +438,35 @@ function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, 
       </div>
 
       {/* Info — name, author, date */}
-      <div className="px-3 py-2.5">
-        <p className="text-sm font-medium text-text-primary line-clamp-1">{asset.name}</p>
-        <p className="text-xs text-text-tertiary mt-0.5 truncate">
-          {asset.created_by_name && <>{asset.created_by_name} &middot; </>}
-          {formatShortDate(asset.created_at)}
-          {asset.file_size != null && <> &middot; {formatFileSize(asset.file_size)}</>}
-        </p>
-      </div>
+      {showCardInfo && (
+        <div className="px-3 py-2.5">
+          <p className="text-sm font-medium text-text-primary line-clamp-1">{asset.name}</p>
+          <p className="text-xs text-text-tertiary mt-0.5 truncate">
+            {asset.created_by_name && <>{asset.created_by_name} &middot; </>}
+            {formatShortDate(asset.created_at)}
+            {asset.file_size != null && <> &middot; {formatFileSize(asset.file_size)}</>}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ListRowThumb({ asset, TypeIcon }: { asset: FolderShareAssetItem; TypeIcon: React.ElementType }) {
+  const [imgError, setImgError] = React.useState(false)
+  return (
+    <div className="h-14 w-14 rounded-md overflow-hidden bg-bg-tertiary shrink-0 flex items-center justify-center">
+      {asset.thumbnail_url && !imgError ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={asset.thumbnail_url}
+          alt={asset.name}
+          className="h-full w-full object-cover"
+          onError={() => setImgError(true)}
+        />
+      ) : (
+        <TypeIcon className="h-5 w-5 text-text-secondary" />
+      )}
     </div>
   )
 }
@@ -523,6 +702,7 @@ export function FolderShareViewer({
   viewerName,
   permission,
   allowDownload,
+  appearance,
   watermark,
 }: FolderShareViewerProps) {
   // Build share_session query param for all API calls
@@ -539,6 +719,56 @@ export function FolderShareViewer({
   const [isTouch, setIsTouch] = React.useState(false)
   const [viewerMenuOpen, setViewerMenuOpen] = React.useState(false)
   const viewerMenuRef = React.useRef<HTMLDivElement>(null)
+  const [downloadingAll, setDownloadingAll] = React.useState(false)
+  const [downloadError, setDownloadError] = React.useState<string | null>(null)
+
+  // Saved appearance read compatibility for existing folder share links
+  const isGridLayout = appearance?.layout !== 'list'
+  const openInViewer = appearance?.open_in_viewer !== false
+  const sortBy = appearance?.sort_by ?? 'created_at'
+  const cardSize = appearance?.card_size ?? 'm'
+  const aspectRatio = appearance?.aspect_ratio ?? 'landscape'
+  const thumbnailScale = appearance?.thumbnail_scale ?? 'fill'
+  const showCardInfo = appearance?.show_card_info !== false
+  const savedTheme = appearance?.theme === 'light' || appearance?.theme === 'dark' ? appearance.theme : null
+  const accentColor =
+    typeof appearance?.accent_color === 'string' && HEX_COLOR_RE.test(appearance.accent_color)
+      ? appearance.accent_color
+      : null
+
+  const gridCols =
+    cardSize === 's'
+      ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7'
+      : cardSize === 'l'
+      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
+      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
+
+  const aspectClass =
+    aspectRatio === 'square'
+      ? 'aspect-square'
+      : aspectRatio === 'portrait'
+      ? 'aspect-[3/4]'
+      : 'aspect-[16/10]'
+
+  React.useEffect(() => {
+    if (!savedTheme) return
+    const prev = document.documentElement.getAttribute('data-theme')
+    document.documentElement.setAttribute('data-theme', savedTheme)
+    return () => {
+      if (prev != null) document.documentElement.setAttribute('data-theme', prev)
+      else document.documentElement.removeAttribute('data-theme')
+    }
+  }, [savedTheme])
+
+  React.useEffect(() => {
+    if (!accentColor) return
+    const prev = document.documentElement.style.getPropertyValue('--accent')
+    document.documentElement.style.setProperty('--accent', accentColor)
+    return () => {
+      if (prev) document.documentElement.style.setProperty('--accent', prev)
+      else document.documentElement.style.removeProperty('--accent')
+    }
+  }, [accentColor])
 
   // Set page title
   const orgName = useBrandingStore((s) => s.orgName)
@@ -567,8 +797,12 @@ export function FolderShareViewer({
   const [subfolders, setSubfolders] = React.useState<FolderShareSubfolder[]>([])
   const [total, setTotal] = React.useState(0)
   const [page, setPage] = React.useState(1)
+  const [subfoldersTotal, setSubfoldersTotal] = React.useState(0)
+  const [subfolderPage, setSubfolderPage] = React.useState(1)
+  const [hasMoreSubfolders, setHasMoreSubfolders] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [loadingMore, setLoadingMore] = React.useState(false)
+  const [loadingMoreSubfolders, setLoadingMoreSubfolders] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
   const perPage = 24
@@ -585,12 +819,15 @@ export function FolderShareViewer({
     setLoading(true)
     setError(null)
     setPage(1)
+    setSubfolderPage(1)
     setAssets([])
     setSubfolders([])
+    setSubfoldersTotal(0)
+    setHasMoreSubfolders(false)
     setSelectedAsset(null)
 
-    fetch(
-      `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=1&per_page=${perPage}${sessionParam}`,
+    fetchWithRateLimitRetry(
+      `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=1&per_page=${perPage}&subfolder_page=1&subfolder_per_page=${DOWNLOAD_ALL_PAGE_SIZE}${sessionParam}`,
       { credentials: 'include' },
     )
       .then((r) => {
@@ -599,10 +836,15 @@ export function FolderShareViewer({
       })
       .then((data) => {
         if (cancelled) return
+        const loadedSubfolders = data.subfolders ?? []
+        const sfTotal = data.subfolders_total ?? loadedSubfolders.length
         setAssets(data.assets ?? [])
-        setSubfolders(data.subfolders ?? [])
+        setSubfolders(loadedSubfolders)
         setTotal(data.total ?? 0)
         setPage(1)
+        setSubfoldersTotal(sfTotal)
+        setSubfolderPage(data.subfolder_page ?? 1)
+        setHasMoreSubfolders(Boolean(data.has_more_subfolders || loadedSubfolders.length < sfTotal))
       })
       .catch(() => {
         if (!cancelled) setError('Failed to load contents')
@@ -612,14 +854,14 @@ export function FolderShareViewer({
       })
 
     return () => { cancelled = true }
-  }, [token, currentSubfolderId])
+  }, [token, currentSubfolderId, sessionParam])
 
   async function loadMore() {
     const nextPage = page + 1
     setLoadingMore(true)
     try {
-      const r = await fetch(
-        `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=${nextPage}&per_page=${perPage}${sessionParam}`,
+      const r = await fetchWithRateLimitRetry(
+        `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=${nextPage}&per_page=${perPage}&subfolder_per_page=1${sessionParam}`,
         { credentials: 'include' },
       )
       if (!r.ok) throw new Error('Failed to load more')
@@ -630,6 +872,57 @@ export function FolderShareViewer({
       // silently fail
     } finally {
       setLoadingMore(false)
+    }
+  }
+
+  async function loadMoreSubfolders() {
+    const nextSubfolderPage = subfolderPage + 1
+    setLoadingMoreSubfolders(true)
+    try {
+      const r = await fetchWithRateLimitRetry(
+        `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=1&per_page=1&subfolder_page=${nextSubfolderPage}&subfolder_per_page=${DOWNLOAD_ALL_PAGE_SIZE}${sessionParam}`,
+        { credentials: 'include' },
+      )
+      if (!r.ok) throw new Error('Failed to load more folders')
+      const data = (await r.json()) as FolderShareAssetsResponse
+      const incoming = data.subfolders ?? []
+      const seen = new Set(subfolders.map((sf) => sf.id))
+      const added = incoming.filter((sf) => !seen.has(sf.id))
+      const nextCount = subfolders.length + added.length
+      setSubfolders((prev) => {
+        const prevSeen = new Set(prev.map((sf) => sf.id))
+        return [...prev, ...incoming.filter((sf) => !prevSeen.has(sf.id))]
+      })
+      const sfTotal = data.subfolders_total ?? Math.max(subfoldersTotal, nextCount)
+      setSubfoldersTotal(sfTotal)
+      setSubfolderPage(nextSubfolderPage)
+      setHasMoreSubfolders(
+        data.has_more_subfolders != null
+          ? data.has_more_subfolders
+          : added.length > 0 && nextCount < sfTotal,
+      )
+    } catch {
+      // silently fail
+    } finally {
+      setLoadingMoreSubfolders(false)
+    }
+  }
+
+  async function onDownloadAllClick() {
+    if (downloadingAll) return
+    setDownloadingAll(true)
+    setDownloadError(null)
+    try {
+      const result = await handleDownloadAll(token, currentSubfolderId ?? null, shareSession)
+      if (result.traversalFailed) {
+        setDownloadError('Could not load all folder contents for download. Please try again.')
+      } else if (result.failedAssets.length > 0) {
+        setDownloadError(
+          `Could not download ${result.failedAssets.length} of ${result.attempted} file${result.attempted === 1 ? '' : 's'}. Please try again.`,
+        )
+      }
+    } finally {
+      setDownloadingAll(false)
     }
   }
 
@@ -651,28 +944,35 @@ export function FolderShareViewer({
     setSearchQuery('')
   }
 
-  // Client-side search filter + newest-first sort
+  // Client-side search filter + saved sort order
   const filteredAssets = React.useMemo(() => {
     const list = searchQuery.trim()
       ? assets.filter((a) => a.name.toLowerCase().includes(searchQuery.toLowerCase().trim()))
       : [...assets]
-    list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    list.sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name)
+      if (sortBy === 'file_size') return (b.file_size ?? 0) - (a.file_size ?? 0)
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    })
     return list
-  }, [assets, searchQuery])
+  }, [assets, searchQuery, sortBy])
 
   const filteredSubfolders = searchQuery.trim()
     ? subfolders.filter((f) => f.name.toLowerCase().includes(searchQuery.toLowerCase().trim()))
     : subfolders
 
   const hasMore = assets.length < total && !searchQuery.trim()
+  const showLoadMoreSubfolders = hasMoreSubfolders && !searchQuery.trim()
 
   // Summary text
+  const displayedFolderCount = Math.max(subfoldersTotal, subfolders.length)
+  const displayedAssetCount = Math.max(total, assets.length)
   const summaryParts: string[] = []
-  if (subfolders.length > 0) {
-    summaryParts.push(`${subfolders.length} Folder${subfolders.length === 1 ? '' : 's'}`)
+  if (displayedFolderCount > 0) {
+    summaryParts.push(`${displayedFolderCount} Folder${displayedFolderCount === 1 ? '' : 's'}`)
   }
-  if (assets.length > 0) {
-    summaryParts.push(`${assets.length} Asset${assets.length === 1 ? '' : 's'}`)
+  if (displayedAssetCount > 0) {
+    summaryParts.push(`${displayedAssetCount} Asset${displayedAssetCount === 1 ? '' : 's'}`)
   }
   const summaryText = summaryParts.join(', ')
 
@@ -754,11 +1054,12 @@ export function FolderShareViewer({
         <div className="flex items-center gap-2 shrink-0">
           {allowDownload && (
             <button
-              className="flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-text-inverse bg-text-primary hover:opacity-90 transition-opacity"
-              onClick={() => handleDownloadAll(token, currentSubfolderId ?? null, shareSession)}
+              className="flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-text-inverse bg-text-primary hover:opacity-90 disabled:opacity-50 transition-opacity"
+              onClick={onDownloadAllClick}
+              disabled={downloadingAll}
             >
               <Download className="h-3 w-3" />
-              Download All
+              {downloadingAll ? 'Downloading…' : 'Download All'}
             </button>
           )}
           <button
@@ -833,6 +1134,22 @@ export function FolderShareViewer({
 
           {/* Main scrollable content */}
           <div className="flex-1 overflow-y-auto px-5 py-5">
+            {downloadError && (
+              <div
+                role="alert"
+                className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-status-error/30 bg-status-error/10 px-3.5 py-2.5 text-xs text-status-error"
+              >
+                <span>{downloadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setDownloadError(null)}
+                  className="shrink-0 rounded p-0.5 hover:bg-status-error/15 transition-colors"
+                  aria-label="Dismiss download error"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             {loading ? (
               <p className="py-6"><span className="text-[13px] text-text-tertiary">Loading…</span></p>
             ) : error ? (
@@ -852,22 +1169,35 @@ export function FolderShareViewer({
                 {filteredSubfolders.length > 0 && (
                   <section className="mb-6">
                     <SectionHeader
-                      label={filteredSubfolders.length === 1 ? 'Folder' : 'Folders'}
-                      count={filteredSubfolders.length}
+                      label={filteredSubfolders.length === 1 && !showLoadMoreSubfolders ? 'Folder' : 'Folders'}
+                      count={searchQuery.trim() ? filteredSubfolders.length : displayedFolderCount}
                       totalSize={null}
                       expanded={foldersExpanded}
                       onToggle={() => setFoldersExpanded((v) => !v)}
                     />
                     {foldersExpanded && (
-                      <div className={cn('grid gap-3 mt-2', SHARE_GRID_COLS)}>
-                        {filteredSubfolders.map((subfolder) => (
-                          <SubfolderCard
-                            key={subfolder.id}
-                            subfolder={subfolder}
-                            onClick={navigateToSubfolder}
-                          />
-                        ))}
-                      </div>
+                      <>
+                        <div className={cn('grid gap-3 mt-2', gridCols)}>
+                          {filteredSubfolders.map((subfolder) => (
+                            <SubfolderCard
+                              key={subfolder.id}
+                              subfolder={subfolder}
+                              onClick={navigateToSubfolder}
+                            />
+                          ))}
+                        </div>
+                        {showLoadMoreSubfolders && (
+                          <div className="flex justify-center mt-4">
+                            <button
+                              onClick={loadMoreSubfolders}
+                              disabled={loadingMoreSubfolders}
+                              className="flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium border border-border text-text-primary hover:bg-bg-tertiary hover:border-border-focus disabled:opacity-50 transition-colors"
+                            >
+                              {loadingMoreSubfolders ? 'Loading…' : 'Load more folders'}
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </section>
                 )}
@@ -876,8 +1206,8 @@ export function FolderShareViewer({
                 {filteredAssets.length > 0 && (
                   <section>
                     <SectionHeader
-                      label={filteredAssets.length === 1 ? 'Asset' : 'Assets'}
-                      count={filteredAssets.length}
+                      label={filteredAssets.length === 1 && !hasMore ? 'Asset' : 'Assets'}
+                      count={searchQuery.trim() ? filteredAssets.length : displayedAssetCount}
                       totalSize={totalAssetSize}
                       expanded={assetsExpanded}
                       onToggle={() => setAssetsExpanded((v) => !v)}
@@ -885,23 +1215,83 @@ export function FolderShareViewer({
 
                     {assetsExpanded && (
                       <>
-                        <div className={cn('grid gap-3 mt-2', SHARE_GRID_COLS)}>
-                          {filteredAssets.map((asset) => (
-                            <AssetGridCard
-                              key={asset.id}
-                              asset={asset}
-                              allowDownload={allowDownload}
-                              token={token}
-                              shareSession={shareSession}
-                              isSelected={selectedAsset?.id === asset.id}
-                              onSelect={(a) => {
-                                if (isTouch) setViewingAsset(a)
-                                else setSelectedAsset(a)
-                              }}
-                              onOpen={setViewingAsset}
-                            />
-                          ))}
-                        </div>
+                        {isGridLayout ? (
+                          <div className={cn('grid gap-3 mt-2', gridCols)}>
+                            {filteredAssets.map((asset) => (
+                              <AssetGridCard
+                                key={asset.id}
+                                asset={asset}
+                                allowDownload={allowDownload}
+                                token={token}
+                                shareSession={shareSession}
+                                isSelected={selectedAsset?.id === asset.id}
+                                onSelect={(a) => {
+                                  if (isTouch && openInViewer) setViewingAsset(a)
+                                  else setSelectedAsset(a)
+                                }}
+                                onOpen={openInViewer ? setViewingAsset : () => {}}
+                                aspectClass={aspectClass}
+                                thumbnailScale={thumbnailScale}
+                                showCardInfo={showCardInfo}
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="mt-2 rounded-lg border border-border overflow-hidden">
+                            <div className="flex items-center gap-4 px-2 py-2 border-b border-border text-[12px] text-text-tertiary">
+                              <div className="h-5 w-14 shrink-0" />
+                              <div className="flex-1 min-w-0">Name</div>
+                              <div className="hidden sm:block w-24 text-right shrink-0">Size</div>
+                              <div className="hidden sm:block w-28 shrink-0">Date</div>
+                              {allowDownload && <div className="w-7 shrink-0" />}
+                            </div>
+                            {filteredAssets.map((asset, i) => {
+                              const TypeIcon = getAssetTypeIcon(asset.asset_type)
+                              return (
+                                <div
+                                  key={asset.id}
+                                  className={cn(
+                                    'group flex items-center gap-4 py-2 px-2 cursor-pointer transition-colors hover:bg-bg-hover',
+                                    selectedAsset?.id === asset.id && 'bg-accent/5',
+                                    i !== filteredAssets.length - 1 && 'border-b border-border',
+                                  )}
+                                  onClick={() => {
+                                    if (isTouch && openInViewer) setViewingAsset(asset)
+                                    else setSelectedAsset(asset)
+                                  }}
+                                  onDoubleClick={() => openInViewer && setViewingAsset(asset)}
+                                >
+                                  <ListRowThumb asset={asset} TypeIcon={TypeIcon} />
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-medium text-text-primary truncate leading-snug">{asset.name}</p>
+                                    <p className="text-xs text-text-tertiary mt-0.5 truncate">
+                                      {asset.created_by_name && <>{asset.created_by_name} &middot; </>}
+                                      {formatShortDate(asset.created_at)}
+                                    </p>
+                                  </div>
+                                  <span className="hidden sm:block w-24 text-right text-sm text-text-tertiary tabular-nums shrink-0">
+                                    {formatFileSize(asset.file_size)}
+                                  </span>
+                                  <span className="hidden sm:block w-28 text-xs text-text-tertiary shrink-0">
+                                    {formatFullDate(asset.created_at)}
+                                  </span>
+                                  {allowDownload && (
+                                    <button
+                                      className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-tertiary transition-colors shrink-0"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        handleDownload(token, asset.id, shareSession)
+                                      }}
+                                      title="Download"
+                                    >
+                                      <Download className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
 
                         {/* Load more */}
                         {hasMore && (
@@ -928,7 +1318,7 @@ export function FolderShareViewer({
             <div className="flex items-center justify-end">
               {!loading && (
                 <p className="text-xs tabular-nums text-text-tertiary">
-                  {assets.length + subfolders.length} item{assets.length + subfolders.length === 1 ? '' : 's'}
+                  {displayedAssetCount + displayedFolderCount} item{displayedAssetCount + displayedFolderCount === 1 ? '' : 's'}
                 </p>
               )}
             </div>

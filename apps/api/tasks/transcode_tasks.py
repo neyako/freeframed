@@ -4,6 +4,7 @@ import os
 import json
 import logging
 from dataclasses import dataclass
+from sqlalchemy import text
 
 # Ensure the workspace root is on the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
@@ -28,15 +29,87 @@ class TranscodeProcessingError(Exception):
         return f"Transcode failed: {self.error}"
 
 
+def _transcode_lock_key(version_id: uuid.UUID) -> int:
+    """Derive a deterministic signed 64-bit Postgres advisory lock key for a version."""
+    return int.from_bytes(version_id.bytes[:8], "big", signed=True)
+
+
+def _try_claim_transcode_lock(db, version_id: uuid.UUID):
+    """Acquire a non-blocking per-version session advisory lock on a dedicated connection.
+
+    Keeping the lock on its own checked-out connection prevents db.commit() /
+    db.rollback() inside process_asset from returning the locked connection to
+    the pool while transcoding is still in flight. Returns (claimed, lock_conn).
+    """
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    engine = getattr(bind, "engine", bind)
+    lock_conn = engine.connect() if engine is not None and hasattr(engine, "connect") else None
+    target = lock_conn if lock_conn is not None else db
+    try:
+        claimed = bool(
+            target.execute(
+                text("SELECT pg_try_advisory_lock(:key)"),
+                {"key": _transcode_lock_key(version_id)},
+            ).scalar()
+        )
+        if lock_conn is not None:
+            # End the implicit transaction so the connection stays "idle" (not
+            # "idle in transaction") while still holding the session lock.
+            lock_conn.commit()
+    except Exception:
+        if lock_conn is not None:
+            lock_conn.close()
+        raise
+    if not claimed and lock_conn is not None:
+        lock_conn.close()
+        return False, None
+    return claimed, lock_conn
+
+
+def _release_transcode_lock(db, lock_conn, version_id: uuid.UUID) -> None:
+    """Release the per-version session advisory lock and close its dedicated connection."""
+    target = lock_conn if lock_conn is not None else db
+    try:
+        target.rollback()
+        target.execute(
+            text("SELECT pg_advisory_unlock(:key)"),
+            {"key": _transcode_lock_key(version_id)},
+        )
+        if lock_conn is not None:
+            lock_conn.commit()
+    except Exception:
+        log.warning(
+            "Failed to release transcode lock for version %s; invalidating DB connection",
+            version_id,
+            exc_info=True,
+        )
+        try:
+            target.invalidate()
+        except Exception:
+            pass
+    finally:
+        if lock_conn is not None:
+            lock_conn.close()
+
+
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=60)
 def process_asset(self, asset_id: str, version_id: str):
     """Main processing task dispatched after upload completes."""
+    asset_uuid = uuid.UUID(asset_id)
+    version_uuid = uuid.UUID(version_id)
     db = SessionLocal()
+    claimed = False
+    lock_conn = None
     try:
+        claimed, lock_conn = _try_claim_transcode_lock(db, version_uuid)
+        if not claimed:
+            log.info("Transcode already in progress for version %s; skipping duplicate task", version_id)
+            return
+
         version = (
             db.query(AssetVersion)
             .filter(
-                AssetVersion.id == uuid.UUID(version_id),
+                AssetVersion.id == version_uuid,
                 AssetVersion.deleted_at.is_(None),
             )
             .first()
@@ -47,15 +120,14 @@ def process_asset(self, asset_id: str, version_id: str):
         asset = (
             db.query(Asset)
             .filter(
-                Asset.id == uuid.UUID(asset_id),
+                Asset.id == asset_uuid,
                 Asset.deleted_at.is_(None),
             )
             .first()
         )
         if not asset:
-            if version:
-                version.processing_status = ProcessingStatus.failed
-                db.commit()
+            version.processing_status = ProcessingStatus.failed
+            db.commit()
             return
 
         media_file = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
@@ -105,6 +177,8 @@ def process_asset(self, asset_id: str, version_id: str):
             raise
 
     finally:
+        if claimed:
+            _release_transcode_lock(db, lock_conn, version_uuid)
         db.close()
 
 

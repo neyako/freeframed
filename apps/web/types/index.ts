@@ -168,6 +168,18 @@ export interface Approval {
 
 export type ShareVisibility = "public" | "secure";
 
+export interface ShareLinkAppearance {
+  layout?: 'grid' | 'list'
+  theme?: 'dark' | 'light'
+  accent_color?: string | null
+  open_in_viewer?: boolean
+  sort_by?: 'name' | 'created_at' | 'file_size'
+  card_size?: 's' | 'm' | 'l'
+  aspect_ratio?: 'landscape' | 'square' | 'portrait'
+  thumbnail_scale?: 'fit' | 'fill'
+  show_card_info?: boolean
+}
+
 export interface FolderShareAssetItem {
   id: string
   name: string
@@ -193,6 +205,10 @@ export interface FolderShareAssetsResponse {
   total: number
   page: number
   per_page: number
+  subfolders_total?: number
+  subfolder_page?: number
+  subfolder_per_page?: number
+  has_more_subfolders?: boolean
 }
 
 // ─── Folders ──────────────────────────────────────────────────────────────────

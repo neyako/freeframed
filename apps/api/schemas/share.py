@@ -44,6 +44,7 @@ class ShareLinkResponse(BaseModel):
     allow_download: bool
     show_versions: bool
     show_watermark: bool
+    appearance: Optional[dict] = None
     expires_at: Optional[datetime] = None
     created_at: datetime
     has_password: bool = False
@@ -60,6 +61,7 @@ class ShareLinkValidateResponse(BaseModel):
     allow_download: bool = False
     show_versions: bool = True
     show_watermark: bool = False
+    appearance: Optional[dict] = None
     visibility: ShareVisibility = ShareVisibility.public
     requires_password: bool
     requires_auth: bool = False  # True when visibility=secure and user not authenticated
@@ -128,3 +130,7 @@ class FolderShareAssetsResponse(BaseModel):
     total: int
     page: int
     per_page: int
+    subfolders_total: int = 0
+    subfolder_page: int = 1
+    subfolder_per_page: int = 500
+    has_more_subfolders: bool = False

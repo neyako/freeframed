@@ -140,12 +140,22 @@ class TestCorsOnShortCircuitedResponses:
         assert resp.status_code == 200
         check.assert_not_called()
 
-    def test_public_share_routes_enforce_route_rate_limits(self, client):
+    @pytest.mark.parametrize(
+        ("method", "path", "json_body"),
+        [
+            ("GET", "/share/tok/assets", None),
+            ("GET", "/share/tok/versions/00000000-0000-0000-0000-000000000001", None),
+            ("GET", "/share/tok/stream/00000000-0000-0000-0000-000000000001", None),
+            ("GET", "/share/tok/comments", None),
+            ("POST", "/share/tok/comment", {"body": "hi"}),
+            ("DELETE", "/share/tok/comments/00000000-0000-0000-0000-000000000001", None),
+        ],
+    )
+    def test_public_share_routes_enforce_route_rate_limits(
+        self, client, method, path, json_body
+    ):
         with patch("apps.api.middleware.rate_limit.check_rate_limit", return_value=(False, 12)):
-            assets_resp = client.get("/share/tok/assets")
-            comments_resp = client.get("/share/tok/comments")
+            resp = client.request(method, path, json=json_body)
 
-        assert assets_resp.status_code == 429
-        assert assets_resp.headers["retry-after"] == "12"
-        assert comments_resp.status_code == 429
-        assert comments_resp.headers["retry-after"] == "12"
+        assert resp.status_code == 429
+        assert resp.headers["retry-after"] == "12"

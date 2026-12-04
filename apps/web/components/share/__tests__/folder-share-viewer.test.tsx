@@ -2,6 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  FolderShareViewer,
+  collectAllAssetsRecursive,
+  handleDownloadAll,
+} from "../folder-share-viewer";
 import { ShareReviewScreen } from "../share-review-screen";
 
 const mocks = vi.hoisted(() => ({
@@ -208,5 +213,321 @@ describe("ShareReviewScreen watermark", () => {
 
     await screen.findByText("Image viewer");
     expect(screen.queryByTestId("share-watermark")).not.toBeInTheDocument();
+  });
+});
+
+describe("FolderShareViewer pagination, Download All, and saved appearance", () => {
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", fetchMock);
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.style.removeProperty("--accent");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes("min-width: 768px"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  });
+
+  it("collectAllAssetsRecursive follows subfolder continuation pages and honors 429 Retry-After", async () => {
+    const sleeps: number[] = [];
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const folderId = url.searchParams.get("folder_id");
+      const subfolderPage = url.searchParams.get("subfolder_page");
+
+      if (!folderId && subfolderPage === "1") {
+        return new Response(
+          JSON.stringify({
+            assets: [{ id: "a-root", name: "root.mp4", asset_type: "video", thumbnail_url: null, file_size: 10, duration_seconds: null, comment_count: 0, created_by_name: null, created_at: "2026-01-01T00:00:00Z" }],
+            subfolders: [{ id: "sf-1", name: "Folder 1", item_count: 1, thumbnail_urls: [] }],
+            total: 1,
+            page: 1,
+            per_page: 500,
+            subfolders_total: 2,
+            subfolder_page: 1,
+            subfolder_per_page: 500,
+            has_more_subfolders: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (!folderId && subfolderPage === "2") {
+        // Rate limit the first attempt for subfolder page 2
+        if (sleeps.length === 0) {
+          return new Response("too many", { status: 429, headers: { "Retry-After": "4" } });
+        }
+        return new Response(
+          JSON.stringify({
+            assets: [],
+            subfolders: [{ id: "sf-2", name: "Folder 501", item_count: 1, thumbnail_urls: [] }],
+            total: 1,
+            page: 1,
+            per_page: 1,
+            subfolders_total: 2,
+            subfolder_page: 2,
+            subfolder_per_page: 500,
+            has_more_subfolders: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (folderId === "sf-1" || folderId === "sf-2") {
+        return new Response(
+          JSON.stringify({
+            assets: [{ id: `a-${folderId}`, name: `${folderId}.mp4`, asset_type: "video", thumbnail_url: null, file_size: 10, duration_seconds: null, comment_count: 0, created_by_name: null, created_at: "2026-01-01T00:00:00Z" }],
+            subfolders: [],
+            total: 1,
+            page: 1,
+            per_page: 500,
+            subfolders_total: 0,
+            subfolder_page: 1,
+            subfolder_per_page: 500,
+            has_more_subfolders: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const items = await collectAllAssetsRecursive("tok", null, null, {
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    expect(items.map((i) => i.id)).toEqual(["a-root", "a-sf-1", "a-sf-2"]);
+    expect(sleeps).toEqual([4_000]);
+  });
+
+  it("handleDownloadAll bounds concurrency, retries 429 across >120 assets, and reports persistent failures", async () => {
+    const assets = Array.from({ length: 121 }, (_, idx) => ({
+      id: `asset-${idx + 1}`,
+      name: `clip-${idx + 1}.mp4`,
+      asset_type: "video",
+      thumbnail_url: null,
+      file_size: 10,
+      duration_seconds: null,
+      comment_count: 0,
+      created_by_name: null,
+      created_at: "2026-01-01T00:00:00Z",
+    }));
+
+    let inFlightStreamCalls = 0;
+    let maxInFlightStreamCalls = 0;
+    let stream121Attempts = 0;
+    const sleeps: number[] = [];
+    const triggered: string[] = [];
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/assets?")) {
+        return new Response(
+          JSON.stringify({
+            assets,
+            subfolders: [],
+            total: assets.length,
+            page: 1,
+            per_page: 500,
+            subfolders_total: 0,
+            subfolder_page: 1,
+            subfolder_per_page: 500,
+            has_more_subfolders: false,
+          }),
+          { status: 200 },
+        );
+      }
+      inFlightStreamCalls += 1;
+      maxInFlightStreamCalls = Math.max(maxInFlightStreamCalls, inFlightStreamCalls);
+      try {
+        if (url.includes("/stream/asset-121?")) {
+          stream121Attempts += 1;
+          if (stream121Attempts === 1) {
+            return new Response("rate limited", { status: 429, headers: { "Retry-After": "5" } });
+          }
+        }
+        return new Response(JSON.stringify({ url: `https://cdn.test/${url}` }), { status: 200 });
+      } finally {
+        inFlightStreamCalls -= 1;
+      }
+    });
+
+    const okResult = await handleDownloadAll("tok", null, null, {
+      downloadDelayMs: 0,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      trigger: (url) => {
+        triggered.push(url);
+      },
+    });
+
+    expect(maxInFlightStreamCalls).toBe(1);
+    expect(okResult.traversalFailed).toBe(false);
+    expect(okResult.attempted).toBe(121);
+    expect(okResult.downloaded).toBe(121);
+    expect(okResult.failedAssets).toEqual([]);
+    expect(triggered).toHaveLength(121);
+    expect(sleeps).toEqual([5_000]);
+
+    // Persistent failure on one asset must be reported rather than silently ignored
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/assets?")) {
+        return new Response(
+          JSON.stringify({
+            assets: assets.slice(0, 2),
+            subfolders: [],
+            total: 2,
+            page: 1,
+            per_page: 500,
+            subfolders_total: 0,
+            has_more_subfolders: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/stream/asset-2?")) {
+        return new Response("rate limited", { status: 429, headers: { "Retry-After": "1" } });
+      }
+      return new Response(JSON.stringify({ url: "https://cdn.test/1" }), { status: 200 });
+    });
+
+    const partialResult = await handleDownloadAll("tok", null, null, {
+      downloadDelayMs: 0,
+      maxRetries: 1,
+      sleep: async () => {},
+      trigger: () => {},
+    });
+
+    expect(partialResult.attempted).toBe(2);
+    expect(partialResult.downloaded).toBe(1);
+    expect(partialResult.failedAssets).toEqual([{ id: "asset-2", name: "clip-2.mp4" }]);
+  });
+
+  it("loads additional subfolder pages, preserves saved list/sort/open appearance, and shows Download All errors", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/assets")) {
+        const sfPage = url.searchParams.get("subfolder_page") ?? "1";
+        if (sfPage === "1") {
+          return new Response(
+            JSON.stringify({
+              assets: [
+                {
+                  id: "a-z",
+                  name: "Zebra.mp4",
+                  asset_type: "video",
+                  thumbnail_url: null,
+                  file_size: 200,
+                  duration_seconds: null,
+                  comment_count: 0,
+                  created_by_name: "Editor",
+                  created_at: "2026-02-01T00:00:00Z",
+                },
+                {
+                  id: "a-a",
+                  name: "Alpha.mp4",
+                  asset_type: "video",
+                  thumbnail_url: null,
+                  file_size: 100,
+                  duration_seconds: null,
+                  comment_count: 0,
+                  created_by_name: "Editor",
+                  created_at: "2026-01-01T00:00:00Z",
+                },
+              ],
+              subfolders: [{ id: "sf-1", name: "Sub 1", item_count: 1, thumbnail_urls: [] }],
+              total: 2,
+              page: 1,
+              per_page: 24,
+              subfolders_total: 2,
+              subfolder_page: 1,
+              subfolder_per_page: 500,
+              has_more_subfolders: true,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            assets: [],
+            subfolders: [{ id: "sf-2", name: "Sub 501", item_count: 1, thumbnail_urls: [] }],
+            total: 2,
+            page: 1,
+            per_page: 1,
+            subfolders_total: 2,
+            subfolder_page: 2,
+            subfolder_per_page: 500,
+            has_more_subfolders: false,
+          }),
+          { status: 200 },
+        );
+      }
+      // Fail download URL requests to verify UI alert reporting
+      return new Response("server error", { status: 500 });
+    });
+
+    const { unmount } = render(
+      <FolderShareViewer
+        token="tok"
+        folderName="Client Delivery"
+        title="Client Delivery"
+        permission="view"
+        allowDownload={true}
+        appearance={{
+          layout: "list",
+          sort_by: "name",
+          open_in_viewer: false,
+          theme: "light",
+          accent_color: "#123456",
+        }}
+        watermark={null}
+      />,
+    );
+
+    // Saved theme and accent_color applied
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#123456");
+
+    // List layout column headers & name-sorted order (Alpha before Zebra despite older created_at)
+    expect(await screen.findByText("Alpha.mp4")).toBeInTheDocument();
+    expect(screen.getByText("Size")).toBeInTheDocument();
+    const assetTitles = screen
+      .getAllByText(/\.mp4$/)
+      .map((el) => el.textContent);
+    expect(assetTitles).toEqual(["Alpha.mp4", "Zebra.mp4"]);
+
+    // open_in_viewer: false prevents double-clicking from opening the fullscreen viewer
+    fireEvent.doubleClick(screen.getByText("Alpha.mp4"));
+    expect(screen.queryByText("Image viewer")).not.toBeInTheDocument();
+
+    // Subfolder continuation button loads page 2
+    const loadMoreFoldersBtn = screen.getByRole("button", { name: "Load more folders" });
+    fireEvent.click(loadMoreFoldersBtn);
+    expect(await screen.findByText("Sub 501")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Load more folders" })).not.toBeInTheDocument(),
+    );
+
+    // Download All reports failed downloads visibly via role="alert"
+    fireEvent.click(screen.getByRole("button", { name: /Download All/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/Could not download/i);
+
+    unmount();
+    expect(document.documentElement.getAttribute("data-theme")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("");
   });
 });

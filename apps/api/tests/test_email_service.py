@@ -160,6 +160,18 @@ def test_send_smtp_quit_error_does_not_override_sendmail_result(monkeypatch):
     assert ok_server.sendmail.call_count == 1
     assert sleeps == []
 
+    # Permanent 535 login failure followed by a 421 QUIT error must NOT trigger retries
+    auth_quit_server = MagicMock()
+    auth_quit_server.__enter__.return_value = auth_quit_server
+    auth_quit_server.login.side_effect = smtplib.SMTPAuthenticationError(535, b"Bad credentials")
+    auth_quit_server.__exit__.side_effect = smtplib.SMTPResponseException(421, b"Closing")
+    monkeypatch.setattr(email_service.smtplib, "SMTP", MagicMock(return_value=auth_quit_server))
+
+    assert email_service._send_smtp("a@example.com", "Reset", "<p>Link</p>", "Link") is False
+    assert auth_quit_server.login.call_count == 1
+    assert auth_quit_server.sendmail.call_count == 0
+    assert sleeps == []
+
 
 def test_send_smtp_closes_socket_when_starttls_fails(monkeypatch):
     _configure_smtp(monkeypatch, use_tls=True)

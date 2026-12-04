@@ -77,30 +77,36 @@ def _send_smtp_once(to_email: str, raw_message: str) -> tuple[bool, bool, Except
 
     Returns (sent, retryable, error). Only failures known to happen before the
     server accepted the message (connection/TLS/login transient errors, or an
-    explicit 4xx rejection during sendmail) are marked retryable. Once sendmail
-    has been attempted, any cleanup/QUIT error on context exit cannot replace
-    or reclassify that outcome.
+    explicit 4xx rejection during sendmail) are marked retryable. Once an
+    in-session step records an outcome (TLS, login, or sendmail), any cleanup /
+    QUIT error on context exit cannot replace or reclassify that outcome.
     """
     smtp_cls = smtplib.SMTP if settings.smtp_use_tls else smtplib.SMTP_SSL
-    send_result: tuple[bool, bool, Exception | None] | None = None
+    outcome: tuple[bool, bool, Exception | None] | None = None
     try:
         with smtp_cls(settings.smtp_host, settings.smtp_port, timeout=15) as server:
-            if settings.smtp_use_tls:
-                server.starttls()
-            if settings.smtp_user and settings.smtp_password:
-                server.login(settings.smtp_user, settings.smtp_password)
             try:
-                server.sendmail(settings.mail_from_address, [to_email], raw_message)
-                send_result = (True, False, None)
+                if settings.smtp_use_tls:
+                    server.starttls()
+                if settings.smtp_user and settings.smtp_password:
+                    server.login(settings.smtp_user, settings.smtp_password)
             except Exception as exc:
-                send_result = (False, _is_4xx_rejection(exc), exc)
-        assert send_result is not None
-        return send_result
+                outcome = (False, _is_pre_send_transient(exc), exc)
+            else:
+                try:
+                    server.sendmail(settings.mail_from_address, [to_email], raw_message)
+                    outcome = (True, False, None)
+                except Exception as exc:
+                    outcome = (False, _is_4xx_rejection(exc), exc)
     except Exception as exc:
-        if send_result is not None:
-            logger.debug("Ignoring post-sendmail SMTP cleanup error for %s: %s", to_email, exc)
-            return send_result
+        if outcome is not None:
+            logger.debug("Ignoring SMTP cleanup error for %s: %s", to_email, exc)
+            return outcome
         return False, _is_pre_send_transient(exc), exc
+
+    if outcome is None:
+        return False, False, None
+    return outcome
 
 
 def _send_smtp(to_email: str, subject: str, html_body: str, text_body: str) -> bool:

@@ -4,7 +4,7 @@ import * as React from 'react'
 import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/button'
 import { Wordmark } from '@/components/shared/wordmark'
-import type { Asset, SharePermission } from '@/types'
+import type { Asset, ShareLinkAppearance, SharePermission } from '@/types'
 
 const ShareLoadingFallback = () => (
   <div className="flex min-h-screen items-center justify-center bg-bg-primary">
@@ -35,6 +35,7 @@ interface ShareValidateResponse {
   allow_download?: boolean
   show_versions?: boolean
   show_watermark?: boolean
+  appearance?: ShareLinkAppearance | null
   visibility?: string
   requires_password?: boolean
   requires_auth?: boolean
@@ -171,6 +172,7 @@ export function SharePageClient({
         viewerName: string | null
         permission: SharePermission
         allowDownload: boolean
+        appearance: ShareLinkAppearance | null
         watermark: string | null
       }
 
@@ -252,6 +254,7 @@ export function SharePageClient({
           viewerName: data.viewer_name ?? null,
           permission: data.permission,
           allowDownload: data.allow_download ?? false,
+          appearance: data.appearance ?? null,
           watermark,
         })
         return
@@ -333,6 +336,7 @@ export function SharePageClient({
         viewerName={state.viewerName}
         permission={state.permission}
         allowDownload={state.allowDownload}
+        appearance={state.appearance}
         watermark={state.watermark}
       />
     )

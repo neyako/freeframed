@@ -364,6 +364,7 @@ def validate_share_link_endpoint(
         allow_download=_can_download_from_share(db, link, current_user),
         show_versions=link.show_versions,
         show_watermark=link.show_watermark,
+        appearance=link.appearance if isinstance(link.appearance, dict) else None,
         requires_password=False,
         created_by_name=created_by_name,
         viewer_name=current_user.name if current_user else None,
@@ -461,6 +462,8 @@ def get_folder_share_assets(
     folder_id: Optional[uuid.UUID] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     per_page: Annotated[int, Query(ge=1, le=500)] = 50,
+    subfolder_page: Annotated[int, Query(ge=1)] = 1,
+    subfolder_per_page: Annotated[int, Query(ge=1, le=500)] = 500,
     share_session: Optional[str] = Query(None, alias="share_session"),
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
@@ -482,17 +485,23 @@ def get_folder_share_assets(
             raise HTTPException(status_code=403, detail="Folder is not within the shared folder")
         target_folder_id = folder_id
 
-    # Get subfolders (bounded to prevent unbounded fan-out on public folder links)
-    subfolders_query = (
-        db.query(Folder)
+    # Paginate subfolders with a window count so folders with >500 children stay
+    # reachable without adding an extra SQL round-trip.
+    subfolder_filter = Folder.parent_id == target_folder_id
+    subfolder_offset = (subfolder_page - 1) * subfolder_per_page
+    subfolder_rows = (
+        db.query(Folder, sa_func.count(Folder.id).over().label("subfolders_total"))
         .filter(
-            Folder.parent_id == target_folder_id,
+            subfolder_filter,
             Folder.deleted_at.is_(None),
         )
-        .order_by(Folder.name)
-        .limit(500)
+        .order_by(Folder.name, Folder.id)
+        .offset(subfolder_offset)
+        .limit(subfolder_per_page)
         .all()
     )
+    subfolders_query = [row[0] for row in subfolder_rows]
+    subfolders_total = int(subfolder_rows[0][1]) if subfolder_rows else 0
 
     sf_ids = [sf.id for sf in subfolders_query]
     subfolder_asset_counts = dict(
@@ -583,7 +592,7 @@ def get_folder_share_assets(
     assets = db.query(Asset).filter(
         asset_filter,
         Asset.deleted_at.is_(None),
-    ).order_by(Asset.created_at.desc()).offset(offset).limit(per_page).all()
+    ).order_by(Asset.created_at.desc(), Asset.id.desc()).offset(offset).limit(per_page).all()
 
     asset_ids = [asset.id for asset in assets]
     asset_media_files = _latest_media_files_bulk(db, asset_ids)
@@ -629,6 +638,10 @@ def get_folder_share_assets(
         total=total,
         page=page,
         per_page=per_page,
+        subfolders_total=subfolders_total,
+        subfolder_page=subfolder_page,
+        subfolder_per_page=subfolder_per_page,
+        has_more_subfolders=subfolder_offset + len(subfolder_items) < subfolders_total,
     )
 
 

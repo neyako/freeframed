@@ -93,3 +93,62 @@ def test_complete_upload_retry_when_already_processing_skips_s3_complete(
     mock_s3_complete.assert_not_called()
     mock_db.commit.assert_not_called()
     mock_send.assert_called_once()
+
+
+def test_process_asset_skips_when_exclusive_lock_is_already_held():
+    from apps.api.tasks import transcode_tasks
+
+    asset_id = str(uuid.uuid4())
+    version_id = str(uuid.uuid4())
+    fake_db = MagicMock()
+    lock_conn = fake_db.get_bind.return_value.engine.connect.return_value
+    lock_conn.execute.return_value.scalar.return_value = False
+
+    with (
+        patch.object(transcode_tasks, "SessionLocal", return_value=fake_db),
+        patch.object(transcode_tasks, "_process_video") as mock_video,
+        patch.object(transcode_tasks, "_release_transcode_lock") as mock_release,
+    ):
+        transcode_tasks.process_asset.run(asset_id, version_id)
+
+    mock_video.assert_not_called()
+    fake_db.query.assert_not_called()
+    mock_release.assert_not_called()
+    lock_conn.close.assert_called_once()
+    fake_db.close.assert_called_once()
+
+
+def test_process_asset_releases_exclusive_lock_after_completion():
+    from apps.api.models.asset import AssetType
+    from apps.api.tasks import transcode_tasks
+
+    asset_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    version = MagicMock()
+    version.id = version_id
+    version.processing_status = ProcessingStatus.processing
+    asset = MagicMock()
+    asset.id = asset_id
+    asset.project_id = uuid.uuid4()
+    asset.asset_type = AssetType.video
+    media_file = MagicMock()
+
+    fake_db = MagicMock()
+    lock_conn = fake_db.get_bind.return_value.engine.connect.return_value
+    lock_conn.execute.return_value.scalar.return_value = True
+    fake_db.query.return_value.filter.return_value.first.side_effect = [version, asset, media_file]
+
+    with (
+        patch.object(transcode_tasks, "SessionLocal", return_value=fake_db),
+        patch.object(transcode_tasks, "get_s3_client", return_value=MagicMock()),
+        patch.object(transcode_tasks, "_process_video") as mock_video,
+        patch.object(transcode_tasks, "_publish_event"),
+    ):
+        transcode_tasks.process_asset.run(str(asset_id), str(version_id))
+
+    mock_video.assert_called_once()
+    assert version.processing_status == ProcessingStatus.ready
+    # Both pg_try_advisory_lock and pg_advisory_unlock ran on the dedicated lock connection
+    assert lock_conn.execute.call_count == 2
+    lock_conn.close.assert_called_once()
+    fake_db.close.assert_called_once()

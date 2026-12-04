@@ -320,3 +320,75 @@ def test_share_listing_batching_uses_bounded_query_count(
         event.remove(migrated_engine, "before_cursor_execute", count_statement)
 
     assert len(statements) <= 15
+
+
+def test_share_listing_paginates_subfolders_deterministically(
+    db,
+    make_project,
+    make_user,
+) -> None:
+    world = _build_share_listing_world(db, make_project, make_user)
+
+    with patch(
+        "apps.api.routers.share.generate_presigned_get_url",
+        side_effect=_thumbnail_url,
+    ):
+        page1 = share.get_folder_share_assets(
+            world.link.token,
+            folder_id=None,
+            page=1,
+            per_page=50,
+            subfolder_page=1,
+            subfolder_per_page=2,
+            share_session=None,
+            db=db,
+            current_user=None,
+        )
+        page2 = share.get_folder_share_assets(
+            world.link.token,
+            folder_id=None,
+            page=1,
+            per_page=50,
+            subfolder_page=2,
+            subfolder_per_page=2,
+            share_session=None,
+            db=db,
+            current_user=None,
+        )
+
+    assert page1.subfolders_total == 3
+    assert page1.subfolder_page == 1
+    assert page1.subfolder_per_page == 2
+    assert page1.has_more_subfolders is True
+    assert [sf.name for sf in page1.subfolders] == ["A", "B"]
+
+    assert page2.subfolders_total == 3
+    assert page2.subfolder_page == 2
+    assert page2.has_more_subfolders is False
+    assert [sf.name for sf in page2.subfolders] == ["C"]
+
+
+def test_validate_share_link_preserves_saved_appearance(
+    db,
+    make_project,
+    make_user,
+) -> None:
+    world = _build_share_listing_world(db, make_project, make_user)
+    saved_appearance = {
+        "layout": "list",
+        "sort_by": "name",
+        "open_in_viewer": False,
+        "theme": "light",
+        "accent_color": "#ff5500",
+    }
+    world.link.appearance = saved_appearance
+    db.flush()
+
+    response = share.validate_share_link_endpoint(
+        token=world.link.token,
+        password=None,
+        db=db,
+        current_user=None,
+    )
+
+    assert response.appearance == saved_appearance
