@@ -967,6 +967,149 @@ def export_comments(
     )
 
 
+@router.get("/share/{token}/comments/export")
+def export_share_comments(
+    token: str,
+    asset_id: Optional[uuid.UUID] = None,
+    version_id: Optional[uuid.UUID] = None,
+    format: str = Query(default="csv"),
+    include_resolved: bool = Query(default=True),
+    fps: Optional[float] = Query(default=None, gt=0),
+    start_tc: str = Query(default="01:00:00:00"),
+    share_session: Optional[str] = Query(None, alias="share_session"),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    """Export only the public comments visible through a share link."""
+    if format not in EXPORT_FORMATS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported format '{format}'. Use one of: {', '.join(EXPORT_FORMATS)}",
+        )
+
+    link = validate_share_link_with_session(
+        db, token, share_session=share_session, current_user=current_user,
+    )
+    target_asset_id = link.asset_id or asset_id
+    if not target_asset_id:
+        raise HTTPException(status_code=400, detail="asset_id is required for folder shares")
+    asset = _get_asset(db, target_asset_id)
+    validate_asset_in_share(db, link, asset)
+    version = resolve_share_version(db, link, asset, version_id)
+
+    media_file = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
+    spec = None
+    if format == "csv":
+        stored_fps = media_file.fps if media_file else None
+        if fps or stored_fps:
+            spec = comment_export.snap_fps(fps or stored_fps)
+    else:
+        if asset.asset_type != AssetType.video:
+            raise HTTPException(
+                status_code=422,
+                detail="EDL/FCPXML/Premiere XML export is only available for video assets; use format=csv",
+            )
+        effective_fps = fps or (media_file.fps if media_file else None)
+        if not effective_fps:
+            raise HTTPException(status_code=422, detail={
+                "code": "fps_required",
+                "message": "Frame rate unknown for this version; pass ?fps= "
+                           "(e.g. 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60)",
+            })
+        spec = comment_export.snap_fps(effective_fps)
+        if spec is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported frame rate {effective_fps}; supported: "
+                       + ", ".join(str(round(s.fps, 3)) for s in comment_export.FPS_TABLE),
+            )
+        if format == "edl":
+            if not _START_TC_RE.match(start_tc):
+                raise HTTPException(status_code=422, detail="start_tc must be HH:MM:SS:FF")
+            hh, mm, ss, ff = (int(part) for part in re.split(r"[:;]", start_tc))
+            if not (hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase):
+                raise HTTPException(status_code=422, detail="start_tc out of range for the frame rate")
+
+    top_level = db.query(Comment).filter(
+        Comment.asset_id == asset.id,
+        Comment.version_id == version.id,
+        Comment.parent_id.is_(None),
+        Comment.deleted_at.is_(None),
+        Comment.visibility == "public",
+    ).order_by(Comment.created_at).all()
+    tree = _fetch_comment_tree_data(
+        db, top_level, asset_id=asset.id, version_id=version.id, public_only=True,
+    )
+    visible_comments: list[Comment] = []
+
+    def append_visible(comment: Comment, depth: int = 0) -> None:
+        visible_comments.append(comment)
+        if depth < 5:
+            for reply in tree["comments_by_parent"].get(comment.id, []):
+                append_visible(reply, depth + 1)
+
+    for comment in top_level:
+        append_visible(comment)
+
+    # Guest share comment responses expose author names, never email addresses.
+    user_ids = {c.author_id for c in visible_comments if c.author_id}
+    guest_ids = {c.guest_author_id for c in visible_comments if c.guest_author_id}
+    # allow-soft-deleted: public comments retain author attribution for removed users
+    users = {
+        u.id: u for u in db.query(User).filter(
+            User.id.in_(user_ids), User.deleted_at.is_(None),
+        ).all()
+    } if user_ids else {}
+    guests = {g.id: g for g in db.query(GuestUser).filter(GuestUser.id.in_(guest_ids)).all()} if guest_ids else {}
+    rows = []
+    for comment in visible_comments:
+        author = users.get(comment.author_id) or guests.get(comment.guest_author_id)
+        rows.append(comment_export.CommentRow(
+            id=str(comment.id),
+            parent_id=str(comment.parent_id) if comment.parent_id else None,
+            author_name=(author.name or "Unknown") if author else "Unknown",
+            author_email="",
+            body=comment.body,
+            timecode_start=comment.timecode_start,
+            timecode_end=comment.timecode_end,
+            resolved=bool(comment.resolved),
+            created_at=comment.created_at,
+            version_number=version.version_number,
+        ))
+
+    duration_frames = 0
+    if spec is not None and media_file is not None and media_file.duration_seconds:
+        duration_frames = comment_export.seconds_to_frames(media_file.duration_seconds, spec)
+    if format == "csv":
+        if not include_resolved:
+            rows = [row for row in rows if not row.resolved]
+        content = "\ufeff" + comment_export.to_csv(rows, spec)
+    else:
+        markers = comment_export.build_markers(rows, spec, include_resolved)
+        if format == "edl":
+            if len(markers) > comment_export.EDL_MAX_EVENTS:
+                log.warning("EDL export for share asset %s truncated: %d markers", asset.id, len(markers))
+            content = comment_export.to_edl(
+                markers, spec, comment_export.tc_to_frames(start_tc, spec), asset.name,
+            )
+        elif format == "fcpxml":
+            content = comment_export.to_fcpxml(markers, spec, asset.name, duration_frames)
+        else:
+            content = comment_export.to_premiere_xml(markers, spec, asset.name, duration_frames)
+
+    media_type, ext = EXPORT_FORMATS[format]
+    safe_name = re.sub(r"[^\w\-. ]", "_", asset.name, flags=re.ASCII).strip() or "asset"
+    filename = f"{safe_name}_v{version.version_number}_comments.{ext}"
+    utf8_name = quote(f"{asset.name}_v{version.version_number}_comments.{ext}", safe="")
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": (
+            f'attachment; filename="{filename}"; filename*=UTF-8\'\'{utf8_name}'
+        )},
+    )
+
+
 # ── Guest comments (via share link) ───────────────────────────────────────────
 
 @router.get("/share/{token}/comments")
