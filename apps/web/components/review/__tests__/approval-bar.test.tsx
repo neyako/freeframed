@@ -82,6 +82,66 @@ describe('ApprovalBar', () => {
     expect(screen.queryByRole('button', { name: 'Request changes' })).not.toBeInTheDocument()
   })
 
+
+  it('copies the current review URL from the request changes dialog', async () => {
+    const utils = await import('@/lib/utils')
+    const copy = vi.spyOn(utils, 'copyToClipboard').mockResolvedValue(true)
+    render(<ApprovalBar assetId="asset-1" versionId="version-1" currentUserId="user-1" />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy review link' }))
+
+    await waitFor(() => expect(copy).toHaveBeenCalledWith(window.location.href))
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    copy.mockRestore()
+  })
+
+  it('submits the note on desktop Enter but preserves IME and touch keyboard newlines', async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn((query) => ({
+      matches: query === '(pointer: coarse)' ? false : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    render(<ApprovalBar assetId="asset-1" versionId="version-1" currentUserId="user-1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    const textarea = screen.getByPlaceholderText("Anything the comments don't cover (optional)")
+    expect(textarea).toHaveClass('text-[16px]')
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 120 })
+    Object.defineProperty(textarea, 'offsetHeight', { configurable: true, value: 80 })
+    Object.defineProperty(textarea, 'clientHeight', { configurable: true, value: 80 })
+    fireEvent.change(textarea, { target: { value: 'Please revise this cut' } })
+    await waitFor(() => expect(textarea).toHaveStyle({ height: '120px' }))
+
+    const composing = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true })
+    fireEvent(textarea, composing)
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/assets/asset-1/reject', {
+      version_id: 'version-1', note: 'Please revise this cut',
+    }))
+    window.matchMedia = vi.fn((query) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    fireEvent.keyDown(screen.getByPlaceholderText("Anything the comments don't cover (optional)"), { key: 'Enter' })
+    expect(mocks.post).toHaveBeenCalledOnce()
+    window.matchMedia = originalMatchMedia
+  })
+
   it('keeps the reviewer list but hides actions for the version uploader', () => {
     mocks.data = [{ ...approved, id: 'approval-2', user_id: 'reviewer-2' }]
 
