@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApprovalBar } from '../approval-bar'
@@ -19,12 +19,17 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   del: vi.fn(),
   error: null as Error | null,
+  copy: vi.fn(),
 }))
 
 vi.mock('swr', () => ({
   default: () => ({ data: mocks.data, error: mocks.error, isLoading: false, mutate: mocks.mutate }),
 }))
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: mocks.post, delete: mocks.del } }))
+vi.mock('@/lib/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/utils')>()),
+  copyToClipboard: mocks.copy,
+}))
 vi.mock('@/components/shared/avatar', () => ({ Avatar: () => <span>Avatar</span> }))
 
 describe('ApprovalBar', () => {
@@ -35,6 +40,7 @@ describe('ApprovalBar', () => {
     mocks.post.mockResolvedValue({})
     mocks.del.mockResolvedValue(undefined)
     mocks.mutate.mockResolvedValue(undefined)
+    mocks.copy.mockResolvedValue(true)
   })
 
   it('reads the API bare-list response and shows the current approval', () => {
@@ -99,5 +105,50 @@ describe('ApprovalBar', () => {
     expect(screen.getByText('Your upload')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Request changes' })).not.toBeInTheDocument()
+  })
+
+  describe('request changes note', () => {
+    function openDialog() {
+      render(<ApprovalBar assetId="asset-1" versionId="version-1" currentUserId="user-1" />)
+      fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+      return screen.getByPlaceholderText("Anything the comments don't cover (optional)")
+    }
+
+    it('copies the review link and briefly shows Copied', async () => {
+      vi.useFakeTimers()
+      try {
+        openDialog()
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Copy review link' }))
+        })
+        expect(mocks.copy).toHaveBeenCalledWith(window.location.href)
+        expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
+
+        act(() => vi.advanceTimersByTime(2000))
+        expect(screen.getByRole('button', { name: 'Copy review link' })).toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('sends the note on Enter', async () => {
+      const note = openDialog()
+      fireEvent.change(note, { target: { value: 'Tighten the intro' } })
+      fireEvent.keyDown(note, { key: 'Enter' })
+
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/assets/asset-1/reject', {
+        version_id: 'version-1',
+        note: 'Tighten the intro',
+      }))
+    })
+
+    it('does not send on Shift+Enter or while an IME is composing', () => {
+      const note = openDialog()
+      fireEvent.keyDown(note, { key: 'Enter', shiftKey: true })
+      fireEvent.keyDown(note, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(note, { key: 'Enter', keyCode: 229 })
+
+      expect(mocks.post).not.toHaveBeenCalled()
+    })
   })
 })
