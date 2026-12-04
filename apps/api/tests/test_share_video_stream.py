@@ -197,3 +197,9 @@ def test_share_stream_endpoint_video_returns_hls_proxy_url(
     payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     assert payload["sub"] == "hls"
     assert payload["pfx"] == "processed/proj/version-stream"
+
+
+def test_folder_share_assets_rejects_out_of_range_pagination(client):
+    assert client.get("/share/some-token/assets?per_page=501").status_code == 422
+    assert client.get("/share/some-token/assets?per_page=0").status_code == 422
+    assert client.get("/share/some-token/assets?page=0").status_code == 422

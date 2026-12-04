@@ -2,7 +2,7 @@ import secrets
 import uuid
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 import sqlalchemy
@@ -455,8 +455,8 @@ def list_folder_share_links(
 def get_folder_share_assets(
     token: str,
     folder_id: Optional[uuid.UUID] = None,
-    page: int = 1,
-    per_page: int = 50,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=500)] = 50,
     share_session: Optional[str] = Query(None, alias="share_session"),
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
@@ -478,11 +478,17 @@ def get_folder_share_assets(
             raise HTTPException(status_code=403, detail="Folder is not within the shared folder")
         target_folder_id = folder_id
 
-    # Get subfolders
-    subfolders_query = db.query(Folder).filter(
-        Folder.parent_id == target_folder_id,
-        Folder.deleted_at.is_(None),
-    ).order_by(Folder.name).all()
+    # Get subfolders (bounded to prevent unbounded fan-out on public folder links)
+    subfolders_query = (
+        db.query(Folder)
+        .filter(
+            Folder.parent_id == target_folder_id,
+            Folder.deleted_at.is_(None),
+        )
+        .order_by(Folder.name)
+        .limit(500)
+        .all()
+    )
 
     sf_ids = [sf.id for sf in subfolders_query]
     subfolder_asset_counts = dict(

@@ -21,8 +21,17 @@ const MAX_HISTORY = 20
 
 let sharedFabric: import('fabric').Canvas | null = null
 let sharedHistory: string[] = []
-let sharedIsLoading = false
+let sharedSuppressHistoryDepth = 0
 let sharedPendingSize: { w: number; h: number } | null = null
+
+function withoutHistory(fn: () => void) {
+  sharedSuppressHistoryDepth++
+  try {
+    fn()
+  } finally {
+    sharedSuppressHistoryDepth = Math.max(0, sharedSuppressHistoryDepth - 1)
+  }
+}
 
 // Notify all hook consumers when canvas becomes ready or changes
 let readyListeners: Array<() => void> = []
@@ -53,7 +62,7 @@ function notifyCanvasChange() {
   changeListeners.forEach((cb) => cb(snapshot))
 }
 function saveHistory() {
-  if (sharedIsLoading || !sharedFabric) return
+  if (sharedSuppressHistoryDepth > 0 || !sharedFabric) return
   const json = JSON.stringify(sharedFabric.toJSON())
   if (sharedHistory[sharedHistory.length - 1] !== json) {
     if (sharedHistory.length >= MAX_HISTORY) sharedHistory.shift()
@@ -149,7 +158,9 @@ export function useDrawing(): UseDrawingReturn {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const canvas = sharedFabric
-    if (!canvas) return
+    const el = canvasRef.current
+    // Only the canvas-owning hook instance mutates Fabric tool state
+    if (!canvas || !el || (canvas as any).lowerCanvasEl !== el) return
 
     if (!isDrawingMode) {
       canvas.isDrawingMode = false
@@ -185,7 +196,10 @@ export function useDrawing(): UseDrawingReturn {
     if (drawingTool !== 'rectangle' && drawingTool !== 'arrow' && drawingTool !== 'line') return
 
     const canvas = sharedFabric
-    if (!canvas) return
+    const el = canvasRef.current
+    // Only the canvas-owning hook instance binds shape gesture handlers; non-canvas
+    // consumers (e.g. CommentInput calling useDrawing for undo/clear) must not duplicate them.
+    if (!canvas || !el || (canvas as any).lowerCanvasEl !== el) return
 
     let startX = 0
     let startY = 0
@@ -215,12 +229,7 @@ export function useDrawing(): UseDrawingReturn {
           hasControls: false,
           hasBorders: false,
         })
-        sharedIsLoading = true
-        try {
-          canvas.add(rect)
-        } finally {
-          sharedIsLoading = false
-        }
+        withoutHistory(() => canvas.add(rect))
         activeShape = rect
       }
 
@@ -233,12 +242,7 @@ export function useDrawing(): UseDrawingReturn {
           hasControls: false,
           hasBorders: false,
         })
-        sharedIsLoading = true
-        try {
-          canvas.add(line)
-        } finally {
-          sharedIsLoading = false
-        }
+        withoutHistory(() => canvas.add(line))
         activeShape = line
       }
     }
@@ -265,43 +269,51 @@ export function useDrawing(): UseDrawingReturn {
     }
 
     const handleMouseUp = async () => {
-      // Add arrowhead for arrow tool
-      if (drawingTool === 'arrow' && activeShape) {
+      if (drawing && activeShape) {
         const mod = await import('fabric')
-        if (activeShape instanceof mod.Line) {
+        if (drawingTool === 'rectangle' && activeShape instanceof mod.Rect) {
+          if ((activeShape.width ?? 0) === 0 && (activeShape.height ?? 0) === 0) {
+            withoutHistory(() => canvas.remove(activeShape!))
+            canvas.renderAll()
+          } else {
+            saveHistory()
+          }
+        } else if ((drawingTool === 'arrow' || drawingTool === 'line') && activeShape instanceof mod.Line) {
           const x1 = activeShape.x1 ?? 0
           const y1 = activeShape.y1 ?? 0
           const x2 = activeShape.x2 ?? 0
           const y2 = activeShape.y2 ?? 0
-          const angle = Math.atan2(y2 - y1, x2 - x1)
-          const headLen = 12
-
-          const head = new mod.Polygon(
-            [
-              { x: x2, y: y2 },
+          if (x1 === x2 && y1 === y2) {
+            withoutHistory(() => canvas.remove(activeShape!))
+            canvas.renderAll()
+          } else if (drawingTool === 'arrow') {
+            const angle = Math.atan2(y2 - y1, x2 - x1)
+            const headLen = 12
+            const head = new mod.Polygon(
+              [
+                { x: x2, y: y2 },
+                {
+                  x: x2 - headLen * Math.cos(angle - Math.PI / 6),
+                  y: y2 - headLen * Math.sin(angle - Math.PI / 6),
+                },
+                {
+                  x: x2 - headLen * Math.cos(angle + Math.PI / 6),
+                  y: y2 - headLen * Math.sin(angle + Math.PI / 6),
+                },
+              ],
               {
-                x: x2 - headLen * Math.cos(angle - Math.PI / 6),
-                y: y2 - headLen * Math.sin(angle - Math.PI / 6),
+                fill: drawingColor,
+                selectable: false,
+                evented: false,
+                hasControls: false,
+                hasBorders: false,
               },
-              {
-                x: x2 - headLen * Math.cos(angle + Math.PI / 6),
-                y: y2 - headLen * Math.sin(angle + Math.PI / 6),
-              },
-            ],
-            {
-              fill: drawingColor,
-              selectable: false,
-              evented: false,
-              hasControls: false,
-              hasBorders: false,
-            },
-          )
-          canvas.add(head)
+            )
+            canvas.add(head)
+          } else {
+            saveHistory()
+          }
         }
-      } else if (drawing && activeShape) {
-        // Rectangle and line mutate their geometry in mouse:move (which does not
-        // fire Fabric's object:modified), so commit history & notify on release.
-        saveHistory()
       }
 
       drawing = false
@@ -342,12 +354,16 @@ export function useDrawing(): UseDrawingReturn {
     if (sharedHistory.length <= 1) return
     sharedHistory.pop()
     const previous = sharedHistory[sharedHistory.length - 1]
-    sharedIsLoading = true
-    sharedFabric.loadFromJSON(JSON.parse(previous) as Record<string, unknown>).then(() => {
-      sharedFabric?.renderAll()
-      sharedIsLoading = false
-      notifyCanvasChange()
-    })
+    sharedSuppressHistoryDepth++
+    sharedFabric
+      .loadFromJSON(JSON.parse(previous) as Record<string, unknown>)
+      .then(() => {
+        sharedFabric?.renderAll()
+      })
+      .finally(() => {
+        sharedSuppressHistoryDepth = Math.max(0, sharedSuppressHistoryDepth - 1)
+        notifyCanvasChange()
+      })
   }, [])
 
   const getJSON = useCallback((): Record<string, unknown> => {

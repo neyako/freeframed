@@ -123,6 +123,44 @@ def test_send_smtp_does_not_retry_permanent_auth_or_ambiguous_sendmail_timeout(m
     assert sleeps == []
 
 
+def test_send_smtp_quit_error_does_not_override_sendmail_result(monkeypatch):
+    _configure_smtp(monkeypatch, use_tls=True)
+    sleeps: list[float] = []
+    monkeypatch.setattr(email_service.time, "sleep", sleeps.append)
+
+    # Ambiguous DATA timeout followed by a 421 QUIT error must NOT trigger retries
+    failing_quit_server = MagicMock()
+    failing_quit_server.__enter__.return_value = failing_quit_server
+    failing_quit_server.sendmail.side_effect = TimeoutError("read timeout during DATA")
+    failing_quit_server.__exit__.side_effect = smtplib.SMTPResponseException(421, b"Closing")
+    monkeypatch.setattr(email_service.smtplib, "SMTP", MagicMock(return_value=failing_quit_server))
+
+    assert email_service._send_smtp("a@example.com", "Reset", "<p>Link</p>", "Link") is False
+    assert failing_quit_server.sendmail.call_count == 1
+    assert sleeps == []
+
+    # Permanent 5xx rejection followed by a 421 QUIT error must NOT trigger retries
+    perm_server = MagicMock()
+    perm_server.__enter__.return_value = perm_server
+    perm_server.sendmail.side_effect = smtplib.SMTPDataError(550, b"Mailbox unavailable")
+    perm_server.__exit__.side_effect = smtplib.SMTPResponseException(421, b"Closing")
+    monkeypatch.setattr(email_service.smtplib, "SMTP", MagicMock(return_value=perm_server))
+
+    assert email_service._send_smtp("a@example.com", "Reset", "<p>Link</p>", "Link") is False
+    assert perm_server.sendmail.call_count == 1
+    assert sleeps == []
+
+    # Successful sendmail followed by a failing QUIT still succeeds with no retry
+    ok_server = MagicMock()
+    ok_server.__enter__.return_value = ok_server
+    ok_server.__exit__.side_effect = smtplib.SMTPResponseException(421, b"Closing")
+    monkeypatch.setattr(email_service.smtplib, "SMTP", MagicMock(return_value=ok_server))
+
+    assert email_service._send_smtp("a@example.com", "Reset", "<p>Link</p>", "Link") is True
+    assert ok_server.sendmail.call_count == 1
+    assert sleeps == []
+
+
 def test_send_smtp_closes_socket_when_starttls_fails(monkeypatch):
     _configure_smtp(monkeypatch, use_tls=True)
     monkeypatch.setattr(email_service.time, "sleep", lambda _: None)

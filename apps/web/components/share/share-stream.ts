@@ -7,7 +7,7 @@ export interface ShareStreamInfo {
   readonly duration_seconds?: number | null
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
 function parseShareStreamInfo(value: unknown): ShareStreamInfo {
   if (typeof value !== 'object' || value === null || !('url' in value) || typeof value.url !== 'string') {

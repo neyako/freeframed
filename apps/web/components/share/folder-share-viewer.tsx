@@ -22,7 +22,7 @@ import { avatarGray } from '@/lib/avatar'
 import { clearTokens } from '@/lib/auth'
 import { useBrandingStore } from '@/stores/branding-store'
 import { Linkified } from '@/components/review/linkified'
-import { fetchDownloadUrl, handleDownload, triggerDownload } from './share-stream'
+import { API_URL, fetchDownloadUrl, handleDownload, triggerDownload } from './share-stream'
 import type {
   SharePermission,
   FolderShareAssetsResponse,
@@ -44,7 +44,6 @@ const ShareReviewScreen = dynamic(
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 const SHARE_GRID_COLS = 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
 
 // ─── Types ────────────────────────────────────────────────────────────────────

@@ -77,10 +77,12 @@ def _send_smtp_once(to_email: str, raw_message: str) -> tuple[bool, bool, Except
 
     Returns (sent, retryable, error). Only failures known to happen before the
     server accepted the message (connection/TLS/login transient errors, or an
-    explicit 4xx rejection during sendmail) are marked retryable.
+    explicit 4xx rejection during sendmail) are marked retryable. Once sendmail
+    has been attempted, any cleanup/QUIT error on context exit cannot replace
+    or reclassify that outcome.
     """
     smtp_cls = smtplib.SMTP if settings.smtp_use_tls else smtplib.SMTP_SSL
-    accepted = False
+    send_result: tuple[bool, bool, Exception | None] | None = None
     try:
         with smtp_cls(settings.smtp_host, settings.smtp_port, timeout=15) as server:
             if settings.smtp_use_tls:
@@ -89,14 +91,14 @@ def _send_smtp_once(to_email: str, raw_message: str) -> tuple[bool, bool, Except
                 server.login(settings.smtp_user, settings.smtp_password)
             try:
                 server.sendmail(settings.mail_from_address, [to_email], raw_message)
+                send_result = (True, False, None)
             except Exception as exc:
-                return False, _is_4xx_rejection(exc), exc
-            accepted = True
-        return True, False, None
+                send_result = (False, _is_4xx_rejection(exc), exc)
+        return send_result
     except Exception as exc:
-        if accepted:
-            logger.debug("Ignoring post-send SMTP QUIT error for %s: %s", to_email, exc)
-            return True, False, None
+        if send_result is not None:
+            logger.debug("Ignoring post-sendmail SMTP cleanup error for %s: %s", to_email, exc)
+            return send_result
         return False, _is_pre_send_transient(exc), exc
 
 

@@ -34,8 +34,8 @@ def process_asset(self, asset_id: str, version_id: str):
     db = SessionLocal()
     try:
         version = db.query(AssetVersion).filter(AssetVersion.id == uuid.UUID(version_id)).first()
-        if not version:
-            return  # version already cleaned up
+        if not version or version.processing_status == ProcessingStatus.ready:
+            return  # already cleaned up or transcoded
 
         asset = db.query(Asset).filter(Asset.id == uuid.UUID(asset_id)).first()
         if not asset:

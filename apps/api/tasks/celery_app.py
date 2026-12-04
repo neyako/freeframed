@@ -107,8 +107,8 @@ def send_task_safe(task, *args, **kwargs):
     Broker connections can take seconds (especially with pool_limit=0).
     This ensures the API returns immediately while the task is dispatched async
     on the shared, bounded dispatch pool. If the pool cannot accept work (e.g.
-    during shutdown), falls back to a bounded direct dispatch so request
-    handlers never turn committed work into an HTTP 500.
+    during shutdown), falls back to a direct dispatch (subject to the broker
+    socket timeouts) so request handlers never turn committed work into HTTP 500.
     """
     try:
         _dispatch_executor.submit(_dispatch_task, task, args, kwargs)

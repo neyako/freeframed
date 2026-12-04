@@ -92,6 +92,21 @@ const fabricMock = vi.hoisted(() => {
       }
     }
 
+    remove(obj: Record<string, unknown>) {
+      const idx = objects.indexOf(obj)
+      if (idx !== -1) objects.splice(idx, 1)
+      for (const cb of Array.from(listeners.get('object:removed') ?? [])) {
+        cb({ target: obj })
+      }
+    }
+
+    async loadFromJSON(data: { objects?: Array<Record<string, unknown>> }) {
+      objects.length = 0
+      for (const obj of data.objects ?? []) {
+        objects.push({ ...obj })
+      }
+    }
+
     clear() {
       objects.length = 0
     }
@@ -197,5 +212,73 @@ describe('useDrawing shape completion', () => {
     expect(objects).toHaveLength(2)
     expect(objects[0]).toMatchObject({ type: 'line', x1: 10, y1: 20, x2: 110, y2: 140 })
     expect(objects[1]).toMatchObject({ type: 'polygon' })
+  })
+
+  it('does not duplicate shape handlers when a second non-canvas consumer mounts and clears in one undo', async () => {
+    useReviewStore.setState({ isDrawingMode: true, drawingTool: 'rectangle', drawingColor: '#ff0000', brushSize: 3 })
+    const snapshots: Array<Record<string, unknown> | null> = []
+    const unsub = subscribeDrawingChanges((data) => snapshots.push(data))
+
+    let remoteUndo: (() => void) | null = null
+    function ControlConsumer() {
+      const { undo } = useDrawing()
+      remoteUndo = undo
+      return null
+    }
+
+    const { unmount } = render(
+      <>
+        <DrawingHarness />
+        <ControlConsumer />
+      </>,
+    )
+
+    await waitFor(() => expect(fabricMock.getCanvas()).not.toBeNull())
+    const canvas = fabricMock.getCanvas()!
+
+    await waitFor(async () => {
+      await canvas.emit('mouse:down', { e: { clientX: 10, clientY: 20 } })
+      expect(canvas.toJSON().objects.length).toBeGreaterThan(0)
+    })
+
+    // Only the canvas-owning instance should have created a single rectangle
+    expect(canvas.toJSON().objects).toHaveLength(1)
+
+    await canvas.emit('mouse:move', { e: { clientX: 80, clientY: 90 } })
+    await canvas.emit('mouse:up', { e: { clientX: 80, clientY: 90 } })
+
+    expect(canvas.toJSON().objects).toHaveLength(1)
+    expect(snapshots).toHaveLength(1)
+
+    // One undo from the second consumer clears the shape completely
+    remoteUndo!()
+    await waitFor(() => expect(canvas.toJSON().objects).toHaveLength(0))
+    expect(snapshots[snapshots.length - 1]).toBeNull()
+
+    unsub()
+    unmount()
+  })
+
+  it('discards zero-size click shapes without emitting a drawing snapshot', async () => {
+    useReviewStore.setState({ isDrawingMode: true, drawingTool: 'rectangle', drawingColor: '#ff0000', brushSize: 3 })
+    const snapshots: Array<Record<string, unknown> | null> = []
+    const unsub = subscribeDrawingChanges((data) => snapshots.push(data))
+    const { unmount } = render(<DrawingHarness />)
+
+    await waitFor(() => expect(fabricMock.getCanvas()).not.toBeNull())
+    const canvas = fabricMock.getCanvas()!
+
+    await waitFor(async () => {
+      await canvas.emit('mouse:down', { e: { clientX: 50, clientY: 50 } })
+      expect(canvas.toJSON().objects.length).toBeGreaterThan(0)
+    })
+
+    await canvas.emit('mouse:up', { e: { clientX: 50, clientY: 50 } })
+
+    expect(canvas.toJSON().objects).toHaveLength(0)
+    expect(snapshots).toHaveLength(0)
+
+    unsub()
+    unmount()
   })
 })

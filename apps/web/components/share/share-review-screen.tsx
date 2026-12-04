@@ -22,12 +22,10 @@ import { AnnotationOverlay } from '@/components/review/annotation-overlay'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
 import { CutSummary } from '@/components/review/cut-summary'
 import { VersionSwitcher } from '@/components/review/version-switcher'
-import { fetchShareStreamInfo, handleDownload, resolveStreamUrl } from './share-stream'
+import { API_URL, fetchShareStreamInfo, handleDownload, resolveStreamUrl } from './share-stream'
 import { ShareWatermark } from './share-watermark'
 import type { CommentWithReplies } from '@/hooks/use-comments'
 import type { SharePermission } from '@/types'
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
 export interface ShareReviewScreenProps {
   token: string
