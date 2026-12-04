@@ -54,9 +54,11 @@ def _strip_markdown_code(text: str) -> str:
     in_fence_bq = 0
     in_fence_max_indent = 3
     in_fence_list_indent: int | None = None
+    in_fence_inner_bq = 0
     in_html_comment = False
     in_comment_bq = 0
     in_comment_list_indent: int | None = None
+    in_comment_inner_bq = 0
     list_indent: int | None = None
     prev_bq_depth = 0
     prev_blank_or_indented = True
@@ -73,11 +75,17 @@ def _strip_markdown_code(text: str) -> str:
                 and bool(f_rest.strip())
                 and _leading_indent(f_rest) < in_fence_list_indent
             )
-            if exited_bq or exited_list:
+            exited_inner_bq = False
+            if not exited_bq and not exited_list and in_fence_inner_bq > 0:
+                f_after_list = f_rest.expandtabs(4)[in_fence_list_indent or 0 :]
+                ibq, f_rest = _strip_bq(f_after_list, in_fence_inner_bq)
+                exited_inner_bq = ibq < in_fence_inner_bq
+            if exited_bq or exited_list or exited_inner_bq:
                 in_fence_char = None
                 in_fence_len = 0
                 in_fence_bq = 0
                 in_fence_list_indent = None
+                in_fence_inner_bq = 0
                 if exited_list:
                     list_indent = None
             else:
@@ -94,6 +102,7 @@ def _strip_markdown_code(text: str) -> str:
                     in_fence_len = 0
                     in_fence_bq = 0
                     in_fence_list_indent = None
+                    in_fence_inner_bq = 0
                     prev_blank_or_indented = True
                 out_lines.append("")
                 continue
@@ -108,10 +117,16 @@ def _strip_markdown_code(text: str) -> str:
                 and bool(c_rest.strip())
                 and _leading_indent(c_rest) < in_comment_list_indent
             )
-            if exited_comment_bq or exited_comment_list:
+            exited_comment_inner_bq = False
+            if not exited_comment_bq and not exited_comment_list and in_comment_inner_bq > 0:
+                c_after_list = c_rest.expandtabs(4)[in_comment_list_indent or 0 :]
+                ibq, c_rest = _strip_bq(c_after_list, in_comment_inner_bq)
+                exited_comment_inner_bq = ibq < in_comment_inner_bq
+            if exited_comment_bq or exited_comment_list or exited_comment_inner_bq:
                 in_html_comment = False
                 in_comment_bq = 0
                 in_comment_list_indent = None
+                in_comment_inner_bq = 0
                 if exited_comment_list:
                     list_indent = None
             else:
@@ -119,6 +134,7 @@ def _strip_markdown_code(text: str) -> str:
                     in_html_comment = False
                     in_comment_bq = 0
                     in_comment_list_indent = None
+                    in_comment_inner_bq = 0
                 out_lines.append("")
                 continue
 
@@ -166,6 +182,16 @@ def _strip_markdown_code(text: str) -> str:
             block_indent = _leading_indent(block_rest)
             block_max_indent = 3
 
+        inner_bq = 0
+        if list_indent is not None and (peeled_col > 0 or indent >= list_indent):
+            after_list = block_rest if peeled_col > 0 else block_rest[list_indent:]
+            ibq, after_ibq = _strip_bq(after_list)
+            if ibq > 0:
+                inner_bq = ibq
+                block_rest = after_ibq
+                block_indent = _leading_indent(block_rest)
+                block_max_indent = 3
+
         # 4. CommonMark §4.6 HTML comment block opener: must start with unescaped `<!--`
         # at block start (after optional blockquote/list markers and <= block_max_indent spaces).
         stripped_rest = block_rest.lstrip(" ")
@@ -174,6 +200,7 @@ def _strip_markdown_code(text: str) -> str:
                 in_html_comment = True
                 in_comment_bq = bq_depth
                 in_comment_list_indent = list_indent
+                in_comment_inner_bq = inner_bq
             prev_blank_or_indented = True
             out_lines.append("")
             continue
@@ -188,8 +215,9 @@ def _strip_markdown_code(text: str) -> str:
                 in_fence_char = ch
                 in_fence_len = len(block_fence_match.group(1))
                 in_fence_bq = bq_depth
-                in_fence_max_indent = (list_indent + 3) if list_indent is not None else 3
+                in_fence_max_indent = 3 if inner_bq > 0 else ((list_indent + 3) if list_indent is not None else 3)
                 in_fence_list_indent = list_indent
+                in_fence_inner_bq = inner_bq
                 prev_blank_or_indented = False
                 out_lines.append("")
                 continue

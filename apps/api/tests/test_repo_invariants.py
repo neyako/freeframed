@@ -28,7 +28,7 @@ import yaml
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
 from fastapi.routing import APIRoute
-from pydantic import ValidationError
+from pydantic import AliasChoices, AliasPath, BaseModel, Field, ValidationError
 
 from apps.api.database import Base
 from apps.api.main import app
@@ -653,8 +653,43 @@ def test_share_link_table_enforces_single_asset_or_folder_constraint():
     assert "ck_share_link_asset_or_folder" in constraint_names
 
 
+def _collect_alias_names(val_alias) -> set[str]:
+    """Extract top-level string wire names from a Pydantic alias / AliasChoices / AliasPath."""
+    names: set[str] = set()
+    if isinstance(val_alias, str):
+        names.add(val_alias)
+    elif hasattr(val_alias, "path") and getattr(val_alias, "path", None):
+        first = val_alias.path[0]
+        if isinstance(first, str):
+            names.add(first)
+    elif hasattr(val_alias, "choices"):
+        for choice in val_alias.choices:
+            names.update(_collect_alias_names(choice))
+    return names
+
+
+def _flatten_query_model_field_names(annotation) -> set[str]:
+    """Flatten Pydantic BaseModel fields used in FastAPI `Annotated[Model, Query()]`."""
+    from typing import get_args
+    from pydantic import BaseModel
+
+    names: set[str] = set()
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        for field_name, field_info in annotation.model_fields.items():
+            names.add(field_name)
+            if field_info.alias:
+                names.add(field_info.alias)
+            names.update(_collect_alias_names(field_info.validation_alias))
+    else:
+        for arg in get_args(annotation):
+            if arg is not annotation:
+                names.update(_flatten_query_model_field_names(arg))
+    return names
+
+
 def _all_route_query_param_names(dependant) -> set[str]:
-    """Collect Python and wire/alias query parameter names across a route and all sub-dependencies."""
+    """Collect Python and wire/alias query parameter names across a route, its sub-dependencies,
+    and any Pydantic query models (`Annotated[Model, Query()]`)."""
     names: set[str] = set()
     visited: set[int] = set()
 
@@ -667,13 +702,11 @@ def _all_route_query_param_names(dependant) -> set[str]:
                 names.add(p.name)
             if getattr(p, "alias", None):
                 names.add(p.alias)
-            val_alias = getattr(getattr(p, "field_info", None), "validation_alias", None)
-            if isinstance(val_alias, str):
-                names.add(val_alias)
-            elif hasattr(val_alias, "choices"):
-                for choice in val_alias.choices:
-                    if isinstance(choice, str):
-                        names.add(choice)
+            field_info = getattr(p, "field_info", None)
+            if field_info is not None:
+                names.update(_collect_alias_names(getattr(field_info, "validation_alias", None)))
+                names.update(_flatten_query_model_field_names(getattr(field_info, "annotation", None)))
+            names.update(_flatten_query_model_field_names(getattr(p, "type_", None)))
         for sub in dep.dependencies:
             _walk(sub)
 
@@ -681,9 +714,18 @@ def _all_route_query_param_names(dependant) -> set[str]:
     return names
 
 
+class _ProbeShareQueryModel(BaseModel):
+    password: str | None = None
+    secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(AliasPath("pw_path"), "pw_choice"),
+    )
+
+
 def test_share_endpoints_security_invariants():
     """All /share/{token} endpoints must keep passwords out of query strings,
     validate the share session on sub-endpoints, and validate asset membership."""
+    from typing import Annotated
     from fastapi import Depends, FastAPI, Query
 
     share_routes = [
@@ -710,18 +752,29 @@ def test_share_endpoints_security_invariants():
                     f"{route.methods} {route.path} must call validate_asset_in_share"
                 )
 
-    # Regression: aliased `password` query param declared inside a Depends() helper must be detected.
+    # Regression: aliased `password` in Depends() and Pydantic query models must both be detected.
     probe = FastAPI()
 
     def _pw_dep(share_pw: str | None = Query(default=None, alias="password")):
         return share_pw
 
-    @probe.get("/share/{token}/probe")
-    def _probe_ep(_pw=Depends(_pw_dep)):
+    def _probe_dep_ep(_pw=Depends(_pw_dep)):
         return {}
 
-    probe_route = next(r for r in probe.routes if isinstance(r, APIRoute) and r.path == "/share/{token}/probe")
-    assert "password" in _all_route_query_param_names(probe_route.dependant)
+    def _probe_model_ep(q):
+        return {}
+
+    _probe_model_ep.__annotations__ = {"q": Annotated[_ProbeShareQueryModel, Query()]}
+
+    probe.get("/share/{token}/probe-dep")(_probe_dep_ep)
+    probe.get("/share/{token}/probe-model")(_probe_model_ep)
+
+    dep_route = next(r for r in probe.routes if isinstance(r, APIRoute) and r.path == "/share/{token}/probe-dep")
+    assert "password" in _all_route_query_param_names(dep_route.dependant)
+
+    model_route = next(r for r in probe.routes if isinstance(r, APIRoute) and r.path == "/share/{token}/probe-model")
+    model_names = _all_route_query_param_names(model_route.dependant)
+    assert {"password", "pw_path", "pw_choice"}.issubset(model_names)
 
 
 # ── 6. People/role model & account validation invariants ───────────────────────
@@ -982,6 +1035,11 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
                 "> > [nested-bq-comment](./ignored-nested-bq-comment.md)",
                 "> > -->",
                 "> > Visible after nested bq comment: [broken](./missing-after-nested-bq-comment.md)",
+                "",
+                "- > ```markdown",
+                "  > [list-bq-fence](./ignored-list-bq-fence.md)",
+                "  > ```",
+                "  > Visible after list-item bq fence: [broken](./missing-after-list-bq-fence.md)",
             ]
         )
         + "\n",
@@ -1007,6 +1065,7 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
         "README.md -> ./missing-after-list-comment-gt.md",
         "README.md -> ./missing-after-nested-bq-fence.md",
         "README.md -> ./missing-after-nested-bq-comment.md",
+        "README.md -> ./missing-after-list-bq-fence.md",
     }
 
 

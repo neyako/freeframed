@@ -409,12 +409,29 @@ function disablesManagedMediaSource(sf: ts.SourceFile): boolean {
       if (ts.isSpreadAssignment(prop)) {
         // Any spread after `preferManagedMediaSource: false` could override it.
         disabled = false
-      } else if (
-        ts.isPropertyAssignment(prop) &&
-        ((ts.isIdentifier(prop.name) && prop.name.text === 'preferManagedMediaSource') ||
-          (ts.isStringLiteralLike(prop.name) && prop.name.text === 'preferManagedMediaSource'))
-      ) {
-        disabled = unwrapExpr(prop.initializer).kind === ts.SyntaxKind.FalseKeyword
+      } else if (ts.isShorthandPropertyAssignment(prop)) {
+        if (prop.name.text === 'preferManagedMediaSource') {
+          disabled = false
+        }
+      } else if (ts.isPropertyAssignment(prop)) {
+        let keyName: string | null = null
+        let dynamicKey = false
+        if (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)) {
+          keyName = prop.name.text
+        } else if (ts.isComputedPropertyName(prop.name)) {
+          const expr = unwrapExpr(prop.name.expression)
+          if (ts.isStringLiteralLike(expr)) {
+            keyName = expr.text
+          } else {
+            dynamicKey = true
+          }
+        }
+        if (dynamicKey) {
+          // A dynamic computed key after `preferManagedMediaSource: false` could override it.
+          disabled = false
+        } else if (keyName === 'preferManagedMediaSource') {
+          disabled = unwrapExpr(prop.initializer).kind === ts.SyntaxKind.FalseKeyword
+        }
       }
     }
     return disabled
@@ -491,17 +508,23 @@ function getTextareaRefName(
 
 describe('web repository invariants', () => {
   it('disables ManagedMediaSource in hls.js so iOS Safari uses native HLS', () => {
-    const { sf } = parseTsxWithChecker(readWebFile('hooks/use-video-player.ts'), 'hooks/use-video-player.ts')
-    expect(
-      disablesManagedMediaSource(sf),
-      'hooks/use-video-player.ts must pass preferManagedMediaSource: false (unoverridden) to every new Hls(...)',
-    ).toBe(true)
+    for (const rel of ['hooks/use-video-player.ts', 'components/review/progress-bar.tsx']) {
+      const { sf } = parseTsxWithChecker(readWebFile(rel), rel)
+      expect(
+        disablesManagedMediaSource(sf),
+        `${rel} must pass preferManagedMediaSource: false (unoverridden) to every new Hls(...)`,
+      ).toBe(true)
+    }
 
-    // Comment-only, trailing spread, later override, or a second unconfigured `new Hls(...)` all fail
+    // Comment-only, trailing spread, literal/dynamic computed overrides, shorthand override,
+    // or a second unconfigured `new Hls(...)` all fail
     for (const badSrc of [
       `// new Hls({ preferManagedMediaSource: false })\nconst h = new Hls({ enableWorker: true })\n`,
       `const h = new Hls({ preferManagedMediaSource: false, ...cfg })\n`,
       `const h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource: true })\n`,
+      `const h = new Hls({ preferManagedMediaSource: false, ['preferManagedMediaSource']: true })\n`,
+      `const h = new Hls({ preferManagedMediaSource: false, [key]: true })\n`,
+      `const h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource })\n`,
       `const a = new Hls({ preferManagedMediaSource: false })\nconst b = new Hls({ enableWorker: true })\n`,
     ]) {
       expect(disablesManagedMediaSource(parseTsxWithChecker(badSrc).sf)).toBe(false)
