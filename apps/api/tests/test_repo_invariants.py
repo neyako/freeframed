@@ -1049,6 +1049,12 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
                 "  > <!--",
                 "  > [list-cont-bq-comment](./ignored-list-cont-bq-comment.md)",
                 "> Visible in top-level bq after comment ends: [broken](./missing-after-list-cont-bq-comment.md)",
+                "",
+                "- list item with indented code block",
+                "",
+                "      [list-indented-code](./ignored-list-indented-code.md)",
+                "",
+                "  Visible after list indented code: [broken](./missing-after-list-indented-code.md)",
             ]
         )
         + "\n",
@@ -1077,6 +1083,7 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
         "README.md -> ./missing-after-list-bq-fence.md",
         "README.md -> ./missing-after-list-cont-bq-fence.md",
         "README.md -> ./missing-after-list-cont-bq-comment.md",
+        "README.md -> ./missing-after-list-indented-code.md",
     }
 
 

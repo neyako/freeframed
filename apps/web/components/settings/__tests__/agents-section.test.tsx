@@ -93,4 +93,50 @@ describe('AgentsSection copySetup', () => {
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
     expect(screen.getByText('Gemini rotation failed')).toBeInTheDocument()
   })
+
+  it('discards a stale clipboard result when another agent setup panel opens before copy resolves', async () => {
+    let resolveGeminiRotate!: (val: unknown) => void
+    let resolveClaudeCopy!: (ok: boolean) => void
+    mocks.post
+      .mockResolvedValueOnce({
+        agent: { preset: 'claude', name: 'Claude', avatar_url: null, connected_at: '2026-12-01T00:00:00Z' },
+        token: 'ffd_claude_token',
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveGeminiRotate = resolve
+          }),
+      )
+    mocks.copyToClipboard.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveClaudeCopy = resolve
+        }),
+    )
+
+    render(<AgentsSection />)
+
+    // Open Claude setup panel
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    await screen.findByText(/Paste this into Claude/)
+
+    // Start Gemini token rotation, then click Copy setup on Claude while clipboard write is pending
+    fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy setup' }))
+
+    // Gemini rotation finishes first and replaces the active setup panel
+    resolveGeminiRotate({
+      agent: { preset: 'gemini', name: 'Gemini', avatar_url: null, connected_at: '2026-12-02T00:00:00Z' },
+      token: 'ffd_gemini_token',
+    })
+    await screen.findByText(/Paste this into Gemini/)
+
+    // Now Claude's stale clipboard promise resolves (success or failure): Gemini panel must stay clean
+    resolveClaudeCopy(true)
+    await waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: 'Copy setup' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Could not copy setup prompt')).not.toBeInTheDocument()
+  })
 })

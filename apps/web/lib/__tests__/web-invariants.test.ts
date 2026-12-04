@@ -383,17 +383,43 @@ function touchesScrollHeight(sf: ts.SourceFile): boolean {
   return found
 }
 
-/** True only when `sf` contains at least one `new Hls(...)` construction and EVERY
- * `new Hls(...)` passes an object literal with `preferManagedMediaSource: false`
- * that cannot be overridden by a later property or trailing spread. */
-function disablesManagedMediaSource(sf: ts.SourceFile): boolean {
+function isHlsConstructorExpr(expr: ts.Expression, checker: ts.TypeChecker): boolean {
+  const target = unwrapExpr(expr)
+  if (ts.isIdentifier(target)) {
+    const sym = checker.getSymbolAtLocation(target)
+    for (const decl of sym?.declarations ?? []) {
+      if (
+        (ts.isImportClause(decl) || ts.isImportSpecifier(decl)) &&
+        importDeclModuleSpecifier(decl) === 'hls.js'
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+  if (ts.isPropertyAccessExpression(target) && target.name.text === 'default') {
+    const base = unwrapExpr(target.expression)
+    if (ts.isIdentifier(base)) {
+      const sym = checker.getSymbolAtLocation(base)
+      for (const decl of sym?.declarations ?? []) {
+        if (ts.isNamespaceImport(decl) && importDeclModuleSpecifier(decl) === 'hls.js') {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+/** True only when `sf` contains at least one `new <hls.js>(...)` construction (resolved via
+ * its `'hls.js'` import binding regardless of local identifier name) and EVERY such
+ * construction passes an object literal with `preferManagedMediaSource: false` that cannot
+ * be overridden by a later property, accessor, method, or trailing spread. */
+function disablesManagedMediaSource(sf: ts.SourceFile, checker: ts.TypeChecker): boolean {
   const newHlsCalls: ts.NewExpression[] = []
   function collect(node: ts.Node) {
-    if (ts.isNewExpression(node)) {
-      const target = unwrapExpr(node.expression)
-      if (ts.isIdentifier(target) && target.text === 'Hls') {
-        newHlsCalls.push(node)
-      }
+    if (ts.isNewExpression(node) && isHlsConstructorExpr(node.expression, checker)) {
+      newHlsCalls.push(node)
     }
     ts.forEachChild(node, collect)
   }
@@ -516,26 +542,28 @@ function getTextareaRefName(
 describe('web repository invariants', () => {
   it('disables ManagedMediaSource in hls.js so iOS Safari uses native HLS', () => {
     for (const rel of ['hooks/use-video-player.ts', 'components/review/progress-bar.tsx']) {
-      const { sf } = parseTsxWithChecker(readWebFile(rel), rel)
+      const { sf, checker } = parseTsxWithChecker(readWebFile(rel), rel)
       expect(
-        disablesManagedMediaSource(sf),
-        `${rel} must pass preferManagedMediaSource: false (unoverridden) to every new Hls(...)`,
+        disablesManagedMediaSource(sf, checker),
+        `${rel} must pass preferManagedMediaSource: false (unoverridden) to every hls.js constructor`,
       ).toBe(true)
     }
 
-    // Comment-only, trailing spread, literal/dynamic computed overrides, shorthand override,
-    // or a second unconfigured `new Hls(...)` all fail
+    // Comment-only, trailing spread, literal/dynamic computed/getter overrides, shorthand override,
+    // or a second unconfigured constructor (even imported under a different alias) all fail
     for (const badSrc of [
-      `// new Hls({ preferManagedMediaSource: false })\nconst h = new Hls({ enableWorker: true })\n`,
-      `const h = new Hls({ preferManagedMediaSource: false, ...cfg })\n`,
-      `const h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource: true })\n`,
-      `const h = new Hls({ preferManagedMediaSource: false, ['preferManagedMediaSource']: true })\n`,
-      `const h = new Hls({ preferManagedMediaSource: false, get ['preferManagedMediaSource']() { return true } })\n`,
-      `const h = new Hls({ preferManagedMediaSource: false, [key]: true })\n`,
-      `const h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource })\n`,
-      `const a = new Hls({ preferManagedMediaSource: false })\nconst b = new Hls({ enableWorker: true })\n`,
+      `import Hls from 'hls.js'\n// new Hls({ preferManagedMediaSource: false })\nconst h = new Hls({ enableWorker: true })\n`,
+      `import Hls from 'hls.js'\nconst h = new Hls({ preferManagedMediaSource: false, ...cfg })\n`,
+      `import Hls from 'hls.js'\nconst h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource: true })\n`,
+      `import Hls from 'hls.js'\nconst h = new Hls({ preferManagedMediaSource: false, ['preferManagedMediaSource']: true })\n`,
+      `import Hls from 'hls.js'\nconst h = new Hls({ preferManagedMediaSource: false, get ['preferManagedMediaSource']() { return true } })\n`,
+      `import Hls from 'hls.js'\nconst h = new Hls({ preferManagedMediaSource: false, [key]: true })\n`,
+      `import Hls from 'hls.js'\nconst h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource })\n`,
+      `import Hls from 'hls.js'\nconst a = new Hls({ preferManagedMediaSource: false })\nconst b = new Hls({ enableWorker: true })\n`,
+      `import Hls from 'hls.js'\nimport PreviewHls from 'hls.js'\nconst a = new Hls({ preferManagedMediaSource: false })\nconst b = new PreviewHls({ enableWorker: true })\n`,
     ]) {
-      expect(disablesManagedMediaSource(parseTsxWithChecker(badSrc).sf)).toBe(false)
+      const parsed = parseTsxWithChecker(badSrc)
+      expect(disablesManagedMediaSource(parsed.sf, parsed.checker)).toBe(false)
     }
   })
 

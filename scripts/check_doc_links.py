@@ -164,8 +164,9 @@ def _strip_markdown_code(text: str) -> str:
 
         max_fence_indent = (list_indent + 3) if list_indent is not None else 3
 
-        # 3. Standalone 4-space indented code block (CommonMark §4.4, outside list context).
-        if list_indent is None and indent >= 4 and prev_blank_or_indented:
+        # 3. 4-space indented code block (CommonMark §4.4: >= 4 spaces, or >= list_indent + 4 inside a list).
+        indented_code_threshold = (list_indent + 4) if list_indent is not None else 4
+        if indent >= indented_code_threshold and prev_blank_or_indented:
             prev_blank_or_indented = True
             out_lines.append("")
             continue
