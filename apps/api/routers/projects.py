@@ -12,20 +12,13 @@ from ..models.asset import Asset, AssetVersion, MediaFile
 from ..models.folder import Folder
 from ..models.share import ShareLink
 from ..schemas.project import ProjectCreate, ProjectUpdate, ProjectResponse, ProjectMemberResponse, AddProjectMemberRequest, UpdateProjectMemberRequest
-from ..tasks.email_tasks import send_project_added_email
-from ..tasks.celery_app import send_task_safe
+from ..services.email_service import send_project_added_email
 from ..services.s3_service import put_object, generate_presigned_get_url, delete_object
 from ..services.workspace_service import get_workspace_name
 from ..config import settings
-from ..services.permissions import require_project_role
+from ..services.permissions import get_project_or_404 as _get_project, require_project_role
 
 router = APIRouter(prefix="/projects", tags=["projects"])
-
-def _get_project(db: Session, project_id: uuid.UUID) -> Project:
-    project = db.query(Project).filter(Project.id == project_id, Project.deleted_at.is_(None)).first()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    return project
 
 def _resolve_poster_url(project: Project) -> str | None:
     if project.poster_s3_key:
@@ -49,7 +42,9 @@ def _require_human_creator(user: User) -> None:
         raise HTTPException(status_code=403, detail="Agents can't create projects")
 
 
-def _require_project_owner(db: Session, project_id: uuid.UUID, user: User) -> ProjectMember:
+def _require_project_owner(db: Session, project_id: uuid.UUID, user: User) -> None:
+    if user.is_superadmin:
+        return
     member = db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == user.id,
@@ -57,7 +52,6 @@ def _require_project_owner(db: Session, project_id: uuid.UUID, user: User) -> Pr
     ).first()
     if not member or member.role != ProjectRole.owner:
         raise HTTPException(status_code=403, detail="Project owner access required")
-    return member
 
 def _find_owned_active_quick_share(db: Session, creator_id: uuid.UUID) -> Project | None:
     return db.query(Project).filter(
@@ -309,15 +303,15 @@ def delete_project(project_id: uuid.UUID, db: Session = Depends(get_db), current
 @router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])
 def list_project_members(project_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     _get_project(db, project_id)
-    # Verify user is a member
-    member = db.query(ProjectMember).filter(
-        ProjectMember.project_id == project_id,
-        ProjectMember.user_id == current_user.id,
-        ProjectMember.deleted_at.is_(None),
-    ).first()
-    if not member:
-        raise HTTPException(status_code=403, detail="Not a project member")
-    
+    if not (current_user.is_superadmin or current_user.is_agent):
+        member = db.query(ProjectMember).filter(
+            ProjectMember.project_id == project_id,
+            ProjectMember.user_id == current_user.id,
+            ProjectMember.deleted_at.is_(None),
+        ).first()
+        if not member:
+            raise HTTPException(status_code=403, detail="Not a project member")
+
     members = db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id,
         ProjectMember.deleted_at.is_(None),
@@ -326,7 +320,7 @@ def list_project_members(project_id: uuid.UUID, db: Session = Depends(get_db), c
 
 @router.post("/{project_id}/members", response_model=ProjectMemberResponse, status_code=status.HTTP_201_CREATED)
 def add_project_member(project_id: uuid.UUID, body: AddProjectMemberRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    _get_project(db, project_id)
+    project = _get_project(db, project_id)
     _require_project_owner(db, project_id, current_user)
     target_user = db.query(User).filter(
         User.id == body.user_id, User.deleted_at.is_(None)
@@ -349,10 +343,8 @@ def add_project_member(project_id: uuid.UUID, body: AddProjectMemberRequest, db:
         db.commit()
         db.refresh(member)
 
-    # Send project added email (for both new and reactivated members)
-    project = _get_project(db, project_id)
     project_link = f"{settings.frontend_url}/projects/{project_id}"
-    send_task_safe(send_project_added_email,
+    send_project_added_email(
         to_email=target_user.email,
         adder_name=current_user.name,
         project_name=project.name,
@@ -425,20 +417,3 @@ async def upload_project_poster(
     resp = _project_to_response(project)
     resp.poster_url = _resolve_poster_url(project)
     return resp
-
-@router.delete("/{project_id}/poster", status_code=status.HTTP_204_NO_CONTENT)
-def remove_project_poster(
-    project_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    project = _get_project(db, project_id)
-    _require_project_owner(db, project_id, current_user)
-
-    if project.poster_s3_key:
-        try:
-            delete_object(project.poster_s3_key)
-        except Exception:
-            pass
-        project.poster_s3_key = None
-        db.commit()

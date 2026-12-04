@@ -1,8 +1,7 @@
 """An audio-only file in a video container is audio, not a failed transcode."""
-import asyncio
 import json
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 from apps.api.models.asset import AssetType, FileType
 from apps.api.tasks import transcode_tasks
@@ -12,7 +11,7 @@ from packages.transcoder.ffmpeg_transcoder import FFmpegTranscoder
 
 def _job() -> TranscodeJob:
     return TranscodeJob(
-        media_id="m", version_id="v", input_s3_key="raw/a/original.mp4", output_s3_prefix="processed/a",
+        version_id="v", input_s3_key="raw/a/original.mp4", output_s3_prefix="processed/a",
     )
 
 
@@ -22,7 +21,7 @@ def test_transcoder_reports_a_source_with_audio_but_no_video():
     probe = MagicMock(stdout=json.dumps({"streams": [{"codec_type": "audio"}], "format": {"duration": "12"}}))
 
     with patch("packages.transcoder.ffmpeg_transcoder.subprocess.run", return_value=probe) as run:
-        result = asyncio.run(FFmpegTranscoder(s3, "bucket").transcode(_job()))
+        result = FFmpegTranscoder(s3, "bucket").transcode(_job())
 
     assert result.no_video_stream and not result.success
     assert run.call_count == 1  # ffprobe only: no ffmpeg run was attempted
@@ -39,7 +38,7 @@ def test_task_processes_such_an_asset_as_audio():
         patch("packages.transcoder.ffmpeg_transcoder.FFmpegTranscoder") as transcoder,
         patch.object(transcode_tasks, "_process_audio") as process_audio,
     ):
-        transcoder.return_value.transcode = AsyncMock(return_value=result)
+        transcoder.return_value.transcode.return_value = result
         transcode_tasks._process_video(db, asset, version, media_file, MagicMock(), "processed/a")
 
     assert asset.asset_type == AssetType.audio

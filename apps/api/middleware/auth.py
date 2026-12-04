@@ -52,3 +52,12 @@ def get_optional_user(
         return user
     except Exception:
         return None
+
+
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    if not current_user.is_superadmin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return current_user

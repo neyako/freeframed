@@ -5,12 +5,7 @@ export type Theme = 'dark' | 'light' | 'system'
 
 interface ThemeState {
   theme: Theme
-  /** Apply theme locally only (no server save) — used by initializer */
-  applyTheme: (theme: Theme) => void
-  /** Set theme + save to server — used by settings page */
   setTheme: (theme: Theme) => void
-  /** Sync from server preferences (on login) — only if server has a value */
-  syncFromServer: (preferences: Record<string, unknown>) => void
 }
 
 function resolveTheme(theme: Theme): 'dark' | 'light' {
@@ -23,52 +18,24 @@ function resolveTheme(theme: Theme): 'dark' | 'light' {
   return theme
 }
 
-function applyToDOM(theme: Theme) {
+export function applyThemeToDOM(theme: Theme) {
   if (typeof document === 'undefined') return
   document.documentElement.setAttribute('data-theme', resolveTheme(theme))
-}
-
-async function saveToServer(theme: Theme) {
-  try {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
-    await fetch(`${API_URL}/auth/me/preferences`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ theme }),
-      credentials: 'include',
-    })
-  } catch {}
 }
 
 export const useThemeStore = create<ThemeState>()(
   persist(
     (set) => ({
       theme: 'dark',
-
-      applyTheme: (theme) => {
-        applyToDOM(theme)
-        set({ theme })
-      },
-
       setTheme: (theme) => {
-        applyToDOM(theme)
+        applyThemeToDOM(theme)
         set({ theme })
-        saveToServer(theme)
-      },
-
-      syncFromServer: (preferences) => {
-        const serverTheme = preferences?.theme as Theme | undefined
-        if (serverTheme && ['dark', 'light', 'system'].includes(serverTheme)) {
-          applyToDOM(serverTheme)
-          set({ theme: serverTheme })
-        }
       },
     }),
     {
       name: 'ff-theme',
       onRehydrateStorage: () => (state) => {
-        // Apply theme as soon as localStorage is loaded (before React renders)
-        if (state) applyToDOM(state.theme)
+        if (state) applyThemeToDOM(state.theme)
       },
     },
   ),

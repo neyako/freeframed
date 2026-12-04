@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from ..database import get_db
 from ..schemas.auth import (
-    RegisterRequest, LoginRequest, TokenResponse,
+    LoginRequest, TokenResponse,
     RefreshRequest, UserResponse,
     AcceptInviteRequest, InviteInfoResponse,
     ForgotPasswordRequest, ResetPasswordRequest,
@@ -30,18 +30,12 @@ from ..services.redis_service import (
     get_user_id_from_password_reset_token,
     store_password_reset_token,
 )
-from ..tasks.celery_app import send_task_safe
-from ..tasks.email_tasks import send_password_reset_email
+from ..services.email_service import send_password_reset_email
 from ..models.user import User, UserStatus
 from ..middleware.auth import get_current_user
 from ..services.workspace_service import get_workspace_name
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-def _generate_invite_token() -> str:
-    """Generate a secure invite token."""
-    return secrets.token_urlsafe(48)
 
 
 @router.get("/invite/{token}", response_model=InviteInfoResponse)
@@ -109,7 +103,6 @@ def accept_invite(
     return TokenResponse(
         access_token=access,
         refresh_token=refresh,
-        needs_password=False,
     )
 
 
@@ -126,8 +119,7 @@ def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
         token = secrets.token_urlsafe(48)
         store_password_reset_token(token, str(user.id))
         reset_url = f"{settings.frontend_url}/reset-password/{token}"
-        send_task_safe(
-            send_password_reset_email,
+        send_password_reset_email(
             user.email,
             reset_url,
             workspace_name=get_workspace_name(db),
@@ -167,15 +159,6 @@ def reset_password(
     return TokenResponse(
         access_token=access,
         refresh_token=refresh,
-        needs_password=False,
-    )
-
-
-@router.post("/register")
-def register(_: RegisterRequest):
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Registration is invite-only",
     )
 
 
@@ -198,7 +181,6 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
     return TokenResponse(
         access_token=access,
         refresh_token=refresh,
-        needs_password=False,
     )
 
 
@@ -227,7 +209,6 @@ def refresh_token(
     return TokenResponse(
         access_token=access,
         refresh_token=new_refresh,
-        needs_password=user.password_hash is None,
     )
 
 
@@ -275,21 +256,3 @@ def change_password(
     set_auth_cookies(response, access, refresh)
     db.commit()
     return TokenResponse(access_token=access, refresh_token=refresh)
-
-
-@router.patch("/me/preferences", response_model=UserResponse)
-def update_preferences(
-    body: dict,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Update user preferences (theme, etc). Merges with existing preferences."""
-    current_prefs = current_user.preferences or {}
-    current_prefs.update(body)
-    current_user.preferences = current_prefs
-    # Force SQLAlchemy to detect the JSON change
-    from sqlalchemy.orm.attributes import flag_modified
-    flag_modified(current_user, "preferences")
-    db.commit()
-    db.refresh(current_user)
-    return current_user

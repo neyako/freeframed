@@ -103,8 +103,6 @@ function useFramePreview(streamUrl: string | null | undefined) {
       previewHlsRef.current = hls
       hls.loadSource(streamUrl)
       hls.attachMedia(video)
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = streamUrl
     } else {
       video.src = streamUrl
     }

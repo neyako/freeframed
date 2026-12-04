@@ -42,11 +42,6 @@ _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 NewUserEmail = Annotated[EmailStr, AfterValidator(lambda v: v.strip().translate(_ASCII_LOWER))]
 
 
-class RegisterRequest(BaseModel):
-    email: EmailStr
-    name: str
-    password: str
-
 class LoginRequest(BaseModel):
     email: EmailStr
     # No length floor on login: accounts that predate the 8-character rule must
@@ -70,7 +65,6 @@ class UserResponse(BaseModel):
     email_verified: bool = False
     is_superadmin: bool = False
     is_agent: bool = False
-    preferences: dict = {}
 
     model_config = {"from_attributes": True}
 

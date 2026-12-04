@@ -39,11 +39,9 @@ describe('edit timeline', () => {
 })
 
 describe('range labels', () => {
-  it('shows tenths for short ranges so they never read as zero length', async () => {
-    const { formatRange, formatSpan } = await import('../cuts')
-    expect(formatRange(2.05, 2.78)).toBe('0:02.0 → 0:02.8')
+  it('shows tenths for short spans so they never read as zero length', async () => {
+    const { formatSpan } = await import('../cuts')
     expect(formatSpan(0.73)).toBe('0.7s')
-    expect(formatRange(106, 119)).toBe('1:46 → 1:59')
     expect(formatSpan(13)).toBe('0:13')
   })
 })

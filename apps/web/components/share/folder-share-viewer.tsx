@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import dynamic from 'next/dynamic'
 import {
   Folder,
   File,
@@ -14,34 +15,47 @@ import {
   MessageSquare,
   PanelRightClose,
   PanelRightOpen,
-  ArrowLeft,
+  X,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn, formatBytes } from '@/lib/utils'
 import { Wordmark } from '@/components/shared/wordmark'
 import { avatarGray } from '@/lib/avatar'
 import { clearTokens } from '@/lib/auth'
-import { useAuthStore } from '@/stores/auth-store'
 import { useBrandingStore } from '@/stores/branding-store'
-import { VersionSwitcher } from '@/components/review/version-switcher'
 import { Linkified } from '@/components/review/linkified'
-import { fetchShareStreamInfo, resolveStreamUrl } from './share-stream'
-import { ShareWatermark } from './share-watermark'
-import type { CommentWithReplies } from '@/hooks/use-comments'
-import type { CommentDraft } from '@/components/review/comment-input'
+import {
+  API_URL,
+  fetchDownloadUrl,
+  fetchWithRateLimitRetry,
+  handleDownload,
+  triggerDownload,
+  type RateLimitRetryOptions,
+} from './share-stream'
 import type {
-  SharePermission,
   ShareLinkAppearance,
+  SharePermission,
   FolderShareAssetsResponse,
   FolderShareAssetItem,
   FolderShareSubfolder,
 } from '@/types'
 
+const ShareReviewScreen = dynamic(
+  () => import('./share-review-screen').then((m) => m.ShareReviewScreen),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex items-center justify-center h-dvh bg-bg-primary">
+        <span className="text-[13px] text-text-tertiary">Loading…</span>
+      </div>
+    ),
+  },
+)
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
-
-type UseReviewHook = typeof import('@/components/review/review-provider').useReview
-type UseReviewStoreHook = typeof import('@/stores/review-store').useReviewStore
+const DOWNLOAD_ALL_PAGE_SIZE = 500
+const DOWNLOAD_TRIGGER_DELAY_MS = 800
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -50,40 +64,33 @@ interface FolderShareViewerProps {
   shareSession?: string | null
   folderName: string
   title: string
-  description: string | null
   createdByName?: string | null
   viewerName?: string | null
   permission: SharePermission
   allowDownload: boolean
-  showVersions: boolean
-  appearance: ShareLinkAppearance
+  appearance?: ShareLinkAppearance | null
   /** Watermark fallback text (viewer identity or link title); null = off */
   watermark: string | null
-  onAssetClick?: (assetId: string) => void
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatFileSize(bytes: number | null): string {
-  if (bytes == null) return '-'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} kB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
+  return bytes == null ? '-' : formatBytes(bytes)
 }
 
 function formatShortDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
+  })
+}
+
+function formatFullDate(dateStr: string): string {
+  return new Date(dateStr).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
   })
 }
 
@@ -106,80 +113,193 @@ function getAssetTypeIcon(assetType: string): React.ElementType {
 
 // ─── Download handler ─────────────────────────────────────────────────────────
 
-function triggerDownload(url: string) {
-  // Let the server's Content-Disposition filename win — don't set `a.download`,
-  // since it would strip the extension the backend appended.
-  const a = document.createElement('a')
-  a.href = url
-  a.rel = 'noopener noreferrer'
-  a.style.display = 'none'
-  document.body.appendChild(a)
-  a.click()
-  setTimeout(() => a.remove(), 1000)
+export interface DownloadAllResult {
+  readonly attempted: number
+  readonly downloaded: number
+  readonly failedAssets: { id: string; name: string }[]
+  readonly traversalFailed: boolean
 }
 
-async function fetchDownloadUrl(token: string, assetId: string, shareSession?: string | null, versionId?: string): Promise<string | null> {
-  const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
-  const vp = versionId ? `&version_id=${versionId}` : ''
-  try {
-    const response = await fetch(`${API_URL}/share/${token}/stream/${assetId}?download=true${vp}${sp}`, {
-      credentials: 'include',
-    })
-    if (!response.ok) return null
-    const data = await response.json()
-    return data?.url ?? null
-  } catch {
-    return null
-  }
+export interface DownloadAllOptions extends RateLimitRetryOptions {
+  readonly downloadDelayMs?: number
+  readonly trigger?: (url: string) => void
 }
 
-async function handleDownload(token: string, assetId: string, shareSession?: string | null, versionId?: string) {
-  const url = await fetchDownloadUrl(token, assetId, shareSession, versionId)
-  if (url) triggerDownload(url)
+function defaultDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function collectAllAssetsRecursive(
+export async function collectAllAssetsRecursive(
   token: string,
   folderId: string | null,
   shareSession?: string | null,
+  retryOpts?: RateLimitRetryOptions,
+  visitedFolders = new Set<string>(),
 ): Promise<{ id: string; name: string }[]> {
-  // Fetch assets + subfolders at this level, then recurse into subfolders.
   const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
   const folderParam = folderId ? `folder_id=${folderId}&` : ''
-  try {
-    const res = await fetch(`${API_URL}/share/${token}/assets?${folderParam}page=1&per_page=500${sp}`, {
-      credentials: 'include',
-    })
-    if (!res.ok) return []
-    const data = await res.json() as { assets?: { id: string; name: string }[]; subfolders?: { id: string }[] }
-    const items: { id: string; name: string }[] = (data.assets ?? []).map((a) => ({ id: a.id, name: a.name }))
-    const subfolders = data.subfolders ?? []
-    for (const sub of subfolders) {
-      const nested = await collectAllAssetsRecursive(token, sub.id, shareSession)
-      items.push(...nested)
+  const visitKey = folderId ?? '__root__'
+  if (visitedFolders.has(visitKey)) return []
+  visitedFolders.add(visitKey)
+
+  const fetchPage = async (
+    assetPage: number,
+    assetPerPage: number,
+    subfolderPage: number,
+    subfolderPerPage: number,
+  ): Promise<FolderShareAssetsResponse> => {
+    const url =
+      `${API_URL}/share/${token}/assets?${folderParam}` +
+      `page=${assetPage}&per_page=${assetPerPage}` +
+      `&subfolder_page=${subfolderPage}&subfolder_per_page=${subfolderPerPage}${sp}`
+    const res = await fetchWithRateLimitRetry(url, { credentials: 'include' }, retryOpts)
+    if (!res.ok) {
+      throw new Error(`Failed to list folder contents (${res.status})`)
     }
-    return items
-  } catch {
-    return []
+    return (await res.json()) as FolderShareAssetsResponse
   }
+
+  const first = await fetchPage(1, DOWNLOAD_ALL_PAGE_SIZE, 1, DOWNLOAD_ALL_PAGE_SIZE)
+  const items: { id: string; name: string }[] = []
+  const seenAssetIds = new Set<string>()
+  const appendAssets = (batch: FolderShareAssetItem[] | undefined) => {
+    for (const a of batch ?? []) {
+      if (seenAssetIds.has(a.id)) continue
+      seenAssetIds.add(a.id)
+      items.push({ id: a.id, name: a.name })
+    }
+  }
+  appendAssets(first.assets)
+
+  // Follow asset continuation pages when a folder holds more than DOWNLOAD_ALL_PAGE_SIZE assets.
+  let assetPage = 1
+  const totalAssets = first.total ?? items.length
+  const expectedSubfoldersTotal = first.subfolders_total
+  const assertTotalsUnchanged = (next: FolderShareAssetsResponse) => {
+    if (next.total != null && next.total !== totalAssets) {
+      throw new Error('Folder asset list changed while preparing download')
+    }
+    if (
+      expectedSubfoldersTotal != null &&
+      next.subfolders_total != null &&
+      next.subfolders_total !== expectedSubfoldersTotal
+    ) {
+      throw new Error('Folder subfolder list changed while preparing download')
+    }
+  }
+
+  while (items.length < totalAssets) {
+    assetPage += 1
+    const next = await fetchPage(assetPage, DOWNLOAD_ALL_PAGE_SIZE, 1, 1)
+    assertTotalsUnchanged(next)
+    if (!next.assets || next.assets.length === 0) {
+      throw new Error('Folder asset list ended before expected total')
+    }
+    const before = items.length
+    appendAssets(next.assets)
+    if (items.length === before) {
+      throw new Error('Folder asset list shifted while preparing download')
+    }
+  }
+
+  // Follow subfolder continuation pages so folders beyond the 500-child page boundary are included.
+  const subfolders: { id: string }[] = []
+  const seenSubfolderIds = new Set<string>()
+  const appendSubfolders = (batch: FolderShareSubfolder[] | undefined) => {
+    for (const sf of batch ?? []) {
+      if (seenSubfolderIds.has(sf.id)) continue
+      seenSubfolderIds.add(sf.id)
+      subfolders.push({ id: sf.id })
+    }
+  }
+  appendSubfolders(first.subfolders)
+
+  let subfolderPage = 1
+  let hasMoreSubfolders = Boolean(
+    first.has_more_subfolders ||
+      (expectedSubfoldersTotal != null && subfolders.length < expectedSubfoldersTotal),
+  )
+  while (hasMoreSubfolders) {
+    subfolderPage += 1
+    const next = await fetchPage(1, 1, subfolderPage, DOWNLOAD_ALL_PAGE_SIZE)
+    assertTotalsUnchanged(next)
+    if (!next.subfolders || next.subfolders.length === 0) {
+      throw new Error('Folder subfolder list ended before expected total')
+    }
+    const before = subfolders.length
+    appendSubfolders(next.subfolders)
+    if (subfolders.length === before) {
+      throw new Error('Folder subfolder list shifted while preparing download')
+    }
+    hasMoreSubfolders = Boolean(
+      next.has_more_subfolders ||
+        (expectedSubfoldersTotal != null && subfolders.length < expectedSubfoldersTotal),
+    )
+  }
+
+  for (const sub of subfolders) {
+    const nested = await collectAllAssetsRecursive(
+      token,
+      sub.id,
+      shareSession,
+      retryOpts,
+      visitedFolders,
+    )
+    for (const item of nested) {
+      if (seenAssetIds.has(item.id)) continue
+      seenAssetIds.add(item.id)
+      items.push(item)
+    }
+  }
+
+  return items
 }
 
-async function handleDownloadAll(
+export async function handleDownloadAll(
   token: string,
   folderId: string | null,
   shareSession?: string | null,
-) {
-  // Recursively collect all assets (including those in subfolders),
-  // pre-fetch presigned URLs in parallel, then trigger downloads
-  // sequentially with a delay so the browser doesn't block them.
-  const allAssets = await collectAllAssetsRecursive(token, folderId, shareSession)
-  const urls = await Promise.all(
-    allAssets.map((a) => fetchDownloadUrl(token, a.id, shareSession)),
-  )
-  for (const url of urls) {
-    if (!url) continue
-    triggerDownload(url)
-    await new Promise((r) => setTimeout(r, 800))
+  opts: DownloadAllOptions = {},
+): Promise<DownloadAllResult> {
+  const sleep = opts.sleep ?? defaultDelay
+  const trigger = opts.trigger ?? triggerDownload
+  const downloadDelayMs = opts.downloadDelayMs ?? DOWNLOAD_TRIGGER_DELAY_MS
+  const retryOpts: RateLimitRetryOptions = {
+    maxRetries: opts.maxRetries,
+    sleep,
+  }
+
+  let allAssets: { id: string; name: string }[]
+  try {
+    allAssets = await collectAllAssetsRecursive(token, folderId, shareSession, retryOpts)
+  } catch {
+    return { attempted: 0, downloaded: 0, failedAssets: [], traversalFailed: true }
+  }
+
+  // Fetch download URLs sequentially right before triggering each download so
+  // concurrency stays bounded at 1, downloads start immediately, and the
+  // 800ms browser pacing delay keeps traffic below the 120/min stream limit.
+  const failedAssets: { id: string; name: string }[] = []
+  let downloaded = 0
+  for (let i = 0; i < allAssets.length; i++) {
+    const asset = allAssets[i]
+    const url = await fetchDownloadUrl(token, asset.id, shareSession, undefined, retryOpts)
+    if (!url) {
+      failedAssets.push(asset)
+      continue
+    }
+    trigger(url)
+    downloaded += 1
+    if (i < allAssets.length - 1 && downloadDelayMs > 0) {
+      await sleep(downloadDelayMs)
+    }
+  }
+
+  return {
+    attempted: allAssets.length,
+    downloaded,
+    failedAssets,
+    traversalFailed: false,
   }
 }
 
@@ -246,23 +366,7 @@ function SubfolderCard({ subfolder, onClick }: SubfolderCardProps) {
   )
 }
 
-// ─── List row thumbnail with error fallback ───────────────────────────────────
-
-function ListRowThumb({ asset, TypeIcon }: { asset: FolderShareAssetItem; TypeIcon: React.ElementType }) {
-  const [imgError, setImgError] = React.useState(false)
-  return (
-    <div className="h-14 w-14 shrink-0 rounded-md overflow-hidden bg-bg-tertiary flex items-center justify-center">
-      {asset.thumbnail_url && !imgError ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={asset.thumbnail_url} alt={asset.name} className="h-full w-full object-cover" onError={() => setImgError(true)} />
-      ) : (
-        <TypeIcon className="h-6 w-6 text-text-tertiary/60" />
-      )}
-    </div>
-  )
-}
-
-// ─── Asset Grid Card (Frame.io style) ────────────────────────────────────────
+// ─── Asset Grid Card ─────────────────────────────────────────────────────────
 
 interface AssetGridCardProps {
   asset: FolderShareAssetItem
@@ -277,7 +381,18 @@ interface AssetGridCardProps {
   showCardInfo?: boolean
 }
 
-function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, onSelect, onOpen, aspectClass = 'aspect-[16/10]', thumbnailScale = 'fill', showCardInfo = true }: AssetGridCardProps) {
+function AssetGridCard({
+  asset,
+  allowDownload,
+  token,
+  shareSession,
+  isSelected,
+  onSelect,
+  onOpen,
+  aspectClass = 'aspect-[16/10]',
+  thumbnailScale = 'fill',
+  showCardInfo = true,
+}: AssetGridCardProps) {
   const TypeIcon = getAssetTypeIcon(asset.asset_type)
   const [imgError, setImgError] = React.useState(false)
 
@@ -294,13 +409,16 @@ function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, 
       onDoubleClick={() => onOpen(asset)}
     >
       {/* Thumbnail */}
-      <div className={cn('w-full relative overflow-hidden bg-bg-tertiary', aspectClass)}>
+      <div className={cn(aspectClass, 'w-full relative overflow-hidden bg-bg-tertiary')}>
         {asset.thumbnail_url && !imgError ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={asset.thumbnail_url}
             alt={asset.name}
-            className={cn('h-full w-full transition-transform duration-200 group-hover:scale-[1.02]', thumbnailScale === 'fill' ? 'object-cover' : 'object-contain')}
+            className={cn(
+              'h-full w-full transition-transform duration-200 group-hover:scale-[1.02]',
+              thumbnailScale === 'fit' ? 'object-contain' : 'object-cover',
+            )}
             onError={() => setImgError(true)}
           />
         ) : (
@@ -353,6 +471,25 @@ function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, 
             {asset.file_size != null && <> &middot; {formatFileSize(asset.file_size)}</>}
           </p>
         </div>
+      )}
+    </div>
+  )
+}
+
+function ListRowThumb({ asset, TypeIcon }: { asset: FolderShareAssetItem; TypeIcon: React.ElementType }) {
+  const [imgError, setImgError] = React.useState(false)
+  return (
+    <div className="h-14 w-14 rounded-md overflow-hidden bg-bg-tertiary shrink-0 flex items-center justify-center">
+      {asset.thumbnail_url && !imgError ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={asset.thumbnail_url}
+          alt={asset.name}
+          className="h-full w-full object-cover"
+          onError={() => setImgError(true)}
+        />
+      ) : (
+        <TypeIcon className="h-5 w-5 text-text-secondary" />
       )}
     </div>
   )
@@ -469,10 +606,9 @@ interface ShareCommentListProps {
   comments: GuestComment[]
   loading: boolean
   canComment: boolean
-  onReply?: (commentId: string) => void
 }
 
-function ShareCommentList({ comments, loading, canComment, onReply }: ShareCommentListProps) {
+function ShareCommentList({ comments, loading, canComment }: ShareCommentListProps) {
   if (loading) {
     return (
       <p className="px-4 py-6"><span className="text-[13px] text-text-tertiary">Loading…</span></p>
@@ -512,11 +648,6 @@ function ShareCommentList({ comments, loading, canComment, onReply }: ShareComme
                   <span className="inline-flex items-center gap-1 mt-1 text-[11px] text-text-secondary font-mono tabular-nums">
                     {Math.floor(comment.timecode_start / 60)}:{String(Math.floor(comment.timecode_start % 60)).padStart(2, '0')}
                   </span>
-                )}
-                {canComment && onReply && (
-                  <button onClick={() => onReply(comment.id)} className="block mt-1.5 text-xs text-text-tertiary hover:text-text-primary transition-colors">
-                    Reply
-                  </button>
                 )}
               </div>
             </div>
@@ -584,462 +715,6 @@ function AssetViewer({ token, shareSession, asset, viewerName, permission, allow
   )
 }
 
-/** Lazy-imported review components to avoid circular deps */
-export function ShareReviewScreen({
-  token, shareSession, assetId, assetName, viewerName, senderName, permission, allowDownload, watermark, onBack,
-}: {
-  token: string; shareSession?: string | null; assetId: string; assetName: string; viewerName?: string | null; senderName?: string | null; permission: SharePermission; allowDownload: boolean; watermark: string | null; onBack?: () => void
-}) {
-  const [ReviewProvider, setProvider] = React.useState<any>(null)
-  const [VideoPlayer, setVideoPlayer] = React.useState<any>(null)
-  const [ImageViewer, setImageViewer] = React.useState<any>(null)
-  const [AudioPlayer, setAudioPlayer] = React.useState<any>(null)
-  const [CommentPanel, setCommentPanel] = React.useState<any>(null)
-  const [CommentInput, setCommentInput] = React.useState<any>(null)
-  const [useReviewHook, setUseReviewHook] = React.useState<UseReviewHook | null>(null)
-  const [useReviewStoreHook, setUseReviewStoreHook] = React.useState<UseReviewStoreHook | null>(null)
-  const [loaded, setLoaded] = React.useState(false)
-
-  React.useEffect(() => {
-    // Dynamic import to avoid SSR issues
-    Promise.all([
-      import('@/components/review/review-provider'),
-      import('@/components/review/video-player'),
-      import('@/components/review/image-viewer'),
-      import('@/components/review/audio-player'),
-      import('@/components/review/comment-panel'),
-      import('@/components/review/comment-input'),
-      import('@/stores/review-store'),
-    ]).then(([provider, video, image, audio, comments, input, reviewStore]) => {
-      setProvider(() => provider.ReviewProvider)
-      setVideoPlayer(() => video.VideoPlayer)
-      setImageViewer(() => image.ImageViewer)
-      setAudioPlayer(() => audio.AudioPlayer)
-      setCommentPanel(() => comments.CommentPanel)
-      setCommentInput(() => input.CommentInput)
-      setUseReviewHook(() => provider.useReview)
-      setUseReviewStoreHook(() => reviewStore.useReviewStore)
-      setLoaded(true)
-    })
-  }, [])
-
-  if (!loaded || !ReviewProvider || !useReviewHook || !useReviewStoreHook) {
-    return <div className="flex items-center justify-center h-dvh bg-bg-primary"><span className="text-[13px] text-text-tertiary">Loading…</span></div>
-  }
-
-  return (
-    <ReviewProvider assetId={assetId} shareToken={token} shareSession={shareSession}>
-      <ShareReviewInner
-        token={token}
-        shareSession={shareSession}
-        assetName={assetName}
-        viewerName={viewerName}
-        senderName={senderName}
-        permission={permission}
-        allowDownload={allowDownload}
-        watermark={watermark}
-        onBack={onBack}
-        VideoPlayer={VideoPlayer}
-        ImageViewer={ImageViewer}
-        AudioPlayer={AudioPlayer}
-        CommentPanel={CommentPanel}
-        CommentInput={CommentInput}
-        useReviewHook={useReviewHook}
-        useReviewStoreHook={useReviewStoreHook}
-      />
-    </ReviewProvider>
-  )
-}
-
-function ShareReviewInner({
-  token, shareSession, assetName, viewerName, senderName, permission, allowDownload, watermark, onBack,
-  VideoPlayer, ImageViewer, AudioPlayer, CommentPanel, CommentInput,
-  useReviewHook, useReviewStoreHook,
-}: any) {
-  const { asset, versions, isLoading, comments, refetchComments, addComment } = useReviewHook()
-  const { currentVersion, isDrawingMode, focusedCommentId } = useReviewStoreHook()
-  const [sidebarOpen, setSidebarOpen] = React.useState(false)
-  const [AnnotationOverlay, setAnnotationOverlay] = React.useState<any>(null)
-  const [AnnotationCanvas, setAnnotationCanvas] = React.useState<any>(null)
-  const [CutSummary, setCutSummary] = React.useState<any>(null)
-  const autoOpenedRef = React.useRef(false)
-
-  React.useEffect(() => {
-    Promise.all([
-      import('@/components/review/annotation-overlay'),
-      import('@/components/review/annotation-canvas'),
-      import('@/components/review/cut-summary'),
-    ]).then(([overlayMod, canvasMod, cutMod]) => {
-      setAnnotationOverlay(() => overlayMod.AnnotationOverlay)
-      setAnnotationCanvas(() => canvasMod.AnnotationCanvas)
-      setCutSummary(() => cutMod.CutSummary)
-    })
-  }, [])
-  // Guests see the same after-cut runtime as the owner (read-only: no target picker)
-  const runtime = currentVersion?.files?.find((f: { duration_seconds?: number | null }) => f.duration_seconds)?.duration_seconds ?? null
-
-  const canComment = permission === 'comment'
-  const versionReady = currentVersion?.processing_status === 'ready'
-  React.useEffect(() => {
-    if (autoOpenedRef.current) return
-    const isDesktop =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(min-width: 768px)').matches
-    if (isDesktop || comments.length > 0) {
-      setSidebarOpen(true)
-      autoOpenedRef.current = true
-    }
-  }, [comments.length])
-
-  const assetId = asset?.id
-  const assetType = asset?.asset_type
-  const [streamInfo, setStreamInfo] = React.useState<{ url: string; poster: string | null } | null>(null)
-  React.useEffect(() => {
-    if (!assetId || assetType !== 'video' || !versionReady) return
-    let cancelled = false
-    setStreamInfo(null)
-    fetchShareStreamInfo(token, assetId, {
-      versionId: currentVersion?.id ?? null,
-      shareSession,
-    })
-      .then((info) => {
-        if (!cancelled) {
-          setStreamInfo({ url: resolveStreamUrl(info.url), poster: info.thumbnail_url ?? null })
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setStreamInfo(null)
-      })
-    return () => { cancelled = true }
-  }, [token, assetId, assetType, currentVersion?.id, shareSession, versionReady])
-
-  // Guest identity flow for non-authenticated users
-  const [guestIdentity, setGuestIdentity] = React.useState<{ name: string; email: string } | null>(null)
-  const [showGuestPrompt, setShowGuestPrompt] = React.useState(false)
-  // Settles when the guest saves or cancels the name prompt, so the comment
-  // box keeps the draft until the comment actually posts
-  const identityWaitRef = React.useRef<{ resolve: () => void; reject: (err: Error) => void } | null>(null)
-  React.useEffect(() => {
-    try {
-      const stored = localStorage.getItem('ff_guest_identity')
-      if (stored) setGuestIdentity(JSON.parse(stored))
-    } catch {}
-  }, [])
-  const isLoggedIn = Boolean(viewerName)
-  // Guests are identified by the name/email they gave when commenting.
-  const watermarkText = watermark && (isLoggedIn
-    ? watermark
-    : guestIdentity?.email || guestIdentity?.name || watermark)
-  const watermarkOverlay = watermarkText ? <ShareWatermark text={watermarkText} /> : null
-
-  // Resolve viewer's user id so own comments get edit/delete controls
-  const authUser = useAuthStore((s) => s.user)
-  const fetchUser = useAuthStore((s) => s.fetchUser)
-  React.useEffect(() => {
-    if (isLoggedIn && !authUser) void fetchUser()
-  }, [isLoggedIn, authUser, fetchUser])
-  const currentUserId = isLoggedIn ? authUser?.id : undefined
-
-  // Own-comment mutations carry the share context — the viewer has no project access
-  const mutationQuery = React.useMemo(() => {
-    const params = new URLSearchParams({ share_token: token })
-    if (shareSession) params.set('share_session', shareSession)
-    return params.toString()
-  }, [token, shareSession])
-
-  // Guest-authored comment ids from this browser — drives own-comment delete controls.
-  // Guest emails are never exposed in comment payloads, so posted ids are the marker.
-  const guestMineKey = `ff_guest_mine:${token}`
-  const [ownGuestCommentIds, setOwnGuestCommentIds] = React.useState<string[]>([])
-  React.useEffect(() => {
-    try {
-      const stored = localStorage.getItem(guestMineKey)
-      if (stored) setOwnGuestCommentIds(JSON.parse(stored))
-    } catch {}
-  }, [guestMineKey])
-  const rememberOwnGuestComment = React.useCallback((commentId: string) => {
-    setOwnGuestCommentIds((prev) => {
-      if (prev.includes(commentId)) return prev
-      const next = [...prev, commentId]
-      try { localStorage.setItem(guestMineKey, JSON.stringify(next)) } catch {}
-      return next
-    })
-  }, [guestMineKey])
-
-  const findComment = React.useCallback((id: string): CommentWithReplies | null => {
-    for (const c of comments as CommentWithReplies[]) {
-      if (c.id === id) return c
-      const reply = c.replies.find((r) => r.id === id)
-      if (reply) return reply
-    }
-    return null
-  }, [comments])
-
-  const handleDeleteComment = React.useCallback(async (commentId: string) => {
-    const { api } = await import('@/lib/api')
-    const target = findComment(commentId)
-    if (target?.guest_author_id) {
-      const email = guestIdentity?.email ?? ''
-      const params = new URLSearchParams({ guest_email: email })
-      if (shareSession) params.set('share_session', shareSession)
-      const res = await fetch(`${API_URL}/share/${token}/comments/${commentId}?${params.toString()}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      })
-      if (!res.ok) throw new Error('Failed to delete comment')
-    } else {
-      await api.delete(`/comments/${commentId}?${mutationQuery}`)
-    }
-    refetchComments().catch(() => {})
-  }, [findComment, guestIdentity, mutationQuery, refetchComments, shareSession, token])
-
-  const submitComment = React.useCallback(async (body: string, timecodeStart?: number, timecodeEnd?: number, annotationData?: Record<string, unknown>, parentId?: string) => {
-    const payload: Record<string, unknown> = { body }
-    if (parentId) payload.parent_id = parentId
-    if (currentVersion?.id) payload.version_id = currentVersion.id
-    if (timecodeStart != null) payload.timecode_start = timecodeStart
-    if (timecodeEnd != null) payload.timecode_end = timecodeEnd
-    if (annotationData) payload.annotation = { drawing_data: annotationData }
-    // addComment posts to the share endpoint and appends the returned comment
-    // locally — no refetch needed, which matters on slow (remote) connections.
-    const comment = await addComment(payload)
-    if (!isLoggedIn) rememberOwnGuestComment(comment.id)
-  }, [addComment, currentVersion, isLoggedIn, rememberOwnGuestComment])
-
-  const ensureGuestIdentity = React.useCallback(async () => {
-    if (isLoggedIn || localStorage.getItem('ff_guest_identity')) return
-    await new Promise<void>((resolve, reject) => {
-      identityWaitRef.current = { resolve, reject }
-      setShowGuestPrompt(true)
-    })
-  }, [isLoggedIn])
-
-  const handleGuestIdentitySave = React.useCallback((name: string, email: string) => {
-    const identity = { name, email }
-    setGuestIdentity(identity)
-    localStorage.setItem('ff_guest_identity', JSON.stringify(identity))
-    setShowGuestPrompt(false)
-    identityWaitRef.current?.resolve()
-    identityWaitRef.current = null
-  }, [])
-
-  const handleGuestIdentityCancel = React.useCallback(() => {
-    setShowGuestPrompt(false)
-    identityWaitRef.current?.reject(new Error('Add your name and email to post'))
-    identityWaitRef.current = null
-  }, [])
-
-  if (isLoading || !asset) {
-    return <div className="flex items-center justify-center h-dvh bg-bg-primary"><span className="text-[13px] text-text-tertiary">Loading…</span></div>
-  }
-
-  return (
-    <div className="flex flex-col h-dvh bg-bg-primary text-text-primary">
-      {/* Top bar — same style as project review */}
-      <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-primary shrink-0">
-        <div className="flex items-center gap-1 min-w-0 flex-1">
-          {onBack && (
-            <button onClick={onBack} className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors shrink-0">
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-          )}
-          {!onBack && <Wordmark showName={false} className="mx-1.5 text-[13px]" />}
-          <span className="text-[13px] font-medium text-text-primary truncate">{assetName}</span>
-          {versions.length === 0 && currentVersion && (
-            <span className="ml-1.5 shrink-0 text-[12px] tabular-nums text-text-tertiary">v{currentVersion.version_number}</span>
-          )}
-          {/* Who's asking: the client should know whose cut this is */}
-          {senderName && (
-            <span className="ml-2 min-w-0 truncate text-[12px] text-text-tertiary">from {senderName}</span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {versions.length > 0 && (
-            <VersionSwitcher versions={versions} />
-          )}
-          {allowDownload && (
-            <button className="flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-text-inverse bg-text-primary hover:opacity-90 transition-opacity" onClick={() => handleDownload(token, asset.id, shareSession, currentVersion?.id)}>
-              <Download className="h-3 w-3" /> Download
-            </button>
-          )}
-          <button onClick={() => setSidebarOpen(v => !v)} className="hidden md:flex items-center justify-center h-8 w-8 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors">
-            {sidebarOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Main: viewer + sidebar */}
-      <div className="flex flex-col md:flex-row flex-1 overflow-hidden min-h-0">
-        {/* Media viewer — reuses project components */}
-        <div className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0">
-          {asset.asset_type === 'video' && versionReady && VideoPlayer && streamInfo ? (
-            <VideoPlayer
-              assetId={asset.id}
-              key={streamInfo.url}
-              comments={comments}
-              className="flex-1"
-              initialStreamUrl={streamInfo.url}
-              poster={streamInfo.poster}
-              onDownload={allowDownload ? () => handleDownload(token, asset.id, shareSession, currentVersion?.id) : undefined}
-              overlay={
-                <>
-                  {AnnotationOverlay && <AnnotationOverlay key={focusedCommentId ?? 'none'} />}
-                  {isDrawingMode && AnnotationCanvas && <AnnotationCanvas />}
-                  {watermarkOverlay}
-                </>
-              }
-            />
-          ) : asset.asset_type === 'audio' && versionReady && AudioPlayer ? (
-            <div className="relative flex-1 flex flex-col">
-              <AudioPlayer asset={asset} version={currentVersion} comments={comments} className="flex-1" />
-              {watermarkOverlay}
-            </div>
-          ) : asset.asset_type === 'image' && versionReady && ImageViewer ? (
-            <div className="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
-              <ImageViewer
-                asset={asset}
-                version={currentVersion}
-                annotationCanvas={
-                  <>
-                    {AnnotationOverlay && <AnnotationOverlay key={focusedCommentId ?? 'none'} />}
-                    {isDrawingMode && AnnotationCanvas && <AnnotationCanvas />}
-                  </>
-                }
-              />
-              {watermarkOverlay}
-            </div>
-          ) : (
-            <div className="flex-1 flex items-center justify-center">
-              <span className="text-[13px] text-text-tertiary">Loading…</span>
-            </div>
-          )}
-        </div>
-
-        {!sidebarOpen && (
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="md:hidden flex items-center justify-center gap-1.5 w-full py-2.5 text-xs font-medium text-text-secondary border-t border-border bg-bg-secondary shrink-0"
-          >
-            <MessageSquare className="h-4 w-4" />
-            Show comments{comments.length > 0 ? ` (${comments.length})` : ''}
-          </button>
-        )}
-
-        {/* Right sidebar — reuses project comment panel */}
-        {sidebarOpen && (
-          <div className={cn(
-            "w-full md:h-auto md:w-[360px] flex flex-col border-t md:border-t-0 border-l-0 md:border-l border-border bg-bg-secondary shrink-0 animate-ff-rise-in md:animate-ff-slide-in",
-            // Drawing on a phone: the sheet shrinks to the composer so the frame gets the room
-            isDrawingMode ? "h-auto" : "h-[50dvh]",
-          )}>
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className={cn("md:hidden flex items-center justify-center w-full py-2 border-b border-border", isDrawingMode && "hidden")}
-              aria-label="Hide comments"
-            >
-              <span className="h-1 w-8 rounded-full bg-border-strong" />
-            </button>
-            {CommentPanel && (
-              <>
-                <div className={cn("flex-1 flex flex-col min-h-0 overflow-hidden", isDrawingMode && "hidden md:flex")}>
-                  {CutSummary && runtime !== null && asset.asset_type === 'video' && (
-                    <CutSummary comments={comments} duration={runtime} target={null} />
-                  )}
-                  <CommentPanel
-                    comments={comments}
-                    currentUserId={currentUserId}
-                    mutationQuery={mutationQuery}
-                    ownGuestCommentIds={ownGuestCommentIds}
-                    onDelete={handleDeleteComment}
-                    onReply={() => {}}
-                    onSubmitReply={canComment ? async (parentId: string, body: string) => {
-                      await ensureGuestIdentity()
-                      await submitComment(body, undefined, undefined, undefined, parentId)
-                    } : undefined}
-                  />
-                </div>
-                {canComment && CommentInput && (
-                  <CommentInput
-                    assetId={asset.id}
-                    projectId=""
-                    assetType={asset.asset_type}
-                    visibilityLocked
-                    onSubmit={async ({ body, timecodeStart, timecodeEnd, annotation: annotationData }: CommentDraft) => {
-                      await ensureGuestIdentity()
-                      await submitComment(body, timecodeStart, timecodeEnd, annotationData)
-                    }}
-                  />
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Guest identity prompt */}
-      {showGuestPrompt && !isLoggedIn && (
-        <GuestIdentityPrompt
-          onSave={handleGuestIdentitySave}
-          onCancel={handleGuestIdentityCancel}
-        />
-      )}
-    </div>
-  )
-}
-
-// ─── Guest Identity Prompt ───────────────────────────────────────────────────
-
-function GuestIdentityPrompt({ onSave, onCancel }: { onSave: (name: string, email: string) => void; onCancel: () => void }) {
-  const [name, setName] = React.useState('')
-  const [email, setEmail] = React.useState('')
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
-      role="dialog"
-      aria-modal="true"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onCancel()
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing && name.trim() && email.trim()) onSave(name.trim(), email.trim())
-      }}
-    >
-      <div className="w-full max-w-sm rounded border border-border bg-bg-elevated p-5">
-        <h3 className="text-sm font-semibold text-text-primary mb-1">Leave a comment</h3>
-        <p className="text-xs text-text-tertiary mb-4">Enter your name and email to comment on this shared asset.</p>
-        <div className="space-y-3">
-          <input
-            type="text"
-            placeholder="Your name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-            autoFocus
-          />
-          <input
-            type="email"
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-          />
-        </div>
-        <div className="flex items-center justify-end gap-2 mt-4">
-          <button onClick={onCancel} className="px-3 py-1.5 text-xs text-text-tertiary hover:text-text-primary transition-colors">
-            Cancel
-          </button>
-          <button
-            disabled={!name.trim() || !email.trim()}
-            onClick={() => onSave(name.trim(), email.trim())}
-            className="px-4 py-1.5 rounded-md bg-text-primary text-xs font-medium text-text-inverse hover:opacity-90 disabled:opacity-50 transition-opacity"
-          >
-            Continue
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function FolderShareViewer({
@@ -1047,15 +722,12 @@ export function FolderShareViewer({
   shareSession,
   folderName,
   title,
-  description,
   createdByName,
   viewerName,
   permission,
   allowDownload,
-  showVersions: _showVersions,
   appearance,
   watermark,
-  onAssetClick,
 }: FolderShareViewerProps) {
   // Build share_session query param for all API calls
   const sessionParam = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
@@ -1071,6 +743,73 @@ export function FolderShareViewer({
   const [isTouch, setIsTouch] = React.useState(false)
   const [viewerMenuOpen, setViewerMenuOpen] = React.useState(false)
   const viewerMenuRef = React.useRef<HTMLDivElement>(null)
+  const [downloadingAll, setDownloadingAll] = React.useState(false)
+  const [downloadError, setDownloadError] = React.useState<string | null>(null)
+
+  // Saved appearance read compatibility for existing folder share links
+  const isGridLayout = appearance?.layout !== 'list'
+  const openInViewer = appearance?.open_in_viewer !== false
+  const sortBy = appearance?.sort_by ?? 'created_at'
+  const cardSize = appearance?.card_size ?? 'm'
+  const aspectRatio = appearance?.aspect_ratio ?? 'landscape'
+  const thumbnailScale = appearance?.thumbnail_scale ?? 'fill'
+  const showCardInfo = appearance?.show_card_info !== false
+  // Only override data-theme for non-default saved light links; the DB column
+  // default is "dark", so leaving dark untouched preserves the viewer's own theme.
+  const savedTheme = appearance?.theme === 'light' ? 'light' : null
+  const accentColor =
+    typeof appearance?.accent_color === 'string' && HEX_COLOR_RE.test(appearance.accent_color)
+      ? appearance.accent_color
+      : null
+
+  const gridCols =
+    cardSize === 's'
+      ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7'
+      : cardSize === 'l'
+      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
+      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
+
+  const aspectClass =
+    aspectRatio === 'square'
+      ? 'aspect-square'
+      : aspectRatio === 'portrait'
+      ? 'aspect-[3/4]'
+      : 'aspect-[16/10]'
+
+  React.useEffect(() => {
+    if (!savedTheme) return
+    const prev = document.documentElement.getAttribute('data-theme')
+    document.documentElement.setAttribute('data-theme', savedTheme)
+    return () => {
+      if (prev != null) document.documentElement.setAttribute('data-theme', prev)
+      else document.documentElement.removeAttribute('data-theme')
+    }
+  }, [savedTheme])
+
+  React.useEffect(() => {
+    if (!accentColor) return
+    const r = Number.parseInt(accentColor.slice(1, 3), 16)
+    const g = Number.parseInt(accentColor.slice(3, 5), 16)
+    const b = Number.parseInt(accentColor.slice(5, 7), 16)
+    const rootStyle = document.documentElement.style
+    const tokens: [string, string][] = [
+      ['--accent', accentColor],
+      ['--accent-rgb', `${r} ${g} ${b}`],
+      ['--accent-hover', accentColor],
+      ['--accent-muted', `rgba(${r}, ${g}, ${b}, 0.14)`],
+      ['--accent-line', `rgba(${r}, ${g}, ${b}, 0.30)`],
+    ]
+    const previous = tokens.map(([name]) => [name, rootStyle.getPropertyValue(name)] as const)
+    for (const [name, value] of tokens) {
+      rootStyle.setProperty(name, value)
+    }
+    return () => {
+      for (const [name, prev] of previous) {
+        if (prev) rootStyle.setProperty(name, prev)
+        else rootStyle.removeProperty(name)
+      }
+    }
+  }, [accentColor])
 
   // Set page title
   const orgName = useBrandingStore((s) => s.orgName)
@@ -1099,72 +838,16 @@ export function FolderShareViewer({
   const [subfolders, setSubfolders] = React.useState<FolderShareSubfolder[]>([])
   const [total, setTotal] = React.useState(0)
   const [page, setPage] = React.useState(1)
+  const [subfoldersTotal, setSubfoldersTotal] = React.useState(0)
+  const [subfolderPage, setSubfolderPage] = React.useState(1)
+  const [hasMoreSubfolders, setHasMoreSubfolders] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [loadingMore, setLoadingMore] = React.useState(false)
+  const [loadingMoreSubfolders, setLoadingMoreSubfolders] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const listingEpochRef = React.useRef(0)
 
-  const accentColor = appearance.accent_color
-  const isDark = appearance.theme !== 'light'
-  const cardSize = appearance.card_size ?? 'm'
-  const aspectRatio = appearance.aspect_ratio ?? 'landscape'
-  const thumbnailScale = appearance.thumbnail_scale ?? 'fill'
-  const showCardInfo = appearance.show_card_info !== false
-  const isGridLayout = appearance.layout !== 'list'
   const perPage = 24
-
-  // Grid column classes based on card_size
-  const gridCols = cardSize === 's'
-    ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7'
-    : cardSize === 'l'
-    ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
-    : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
-
-  // Aspect ratio class
-  const aspectClass = aspectRatio === 'square'
-    ? 'aspect-square'
-    : aspectRatio === 'portrait'
-    ? 'aspect-[3/4]'
-    : 'aspect-[16/10]'
-
-  // Apply share link theme (overrides user's global theme on the share page)
-  React.useEffect(() => {
-    const theme = isDark ? 'dark' : 'light'
-    document.documentElement.setAttribute('data-theme', theme)
-    return () => {
-      // Restore user's theme when leaving share page
-      try {
-        const stored = JSON.parse(localStorage.getItem('ff-theme') || '{}')
-        const userTheme = stored?.state?.theme || 'dark'
-        const resolved = userTheme === 'system'
-          ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-          : userTheme
-        document.documentElement.setAttribute('data-theme', resolved)
-      } catch {
-        document.documentElement.setAttribute('data-theme', 'dark')
-      }
-    }
-  }, [isDark])
-
-  React.useEffect(() => {
-    const styleId = 'ff-share-accent'
-    if (!accentColor) {
-      document.getElementById(styleId)?.remove()
-      return
-    }
-    let el = document.getElementById(styleId) as HTMLStyleElement | null
-    if (!el) {
-      el = document.createElement('style')
-      el.id = styleId
-      document.head.appendChild(el)
-    }
-    el.textContent = `:root { --accent: ${accentColor} !important; }`
-    return () => {
-      document.getElementById(styleId)?.remove()
-    }
-  }, [accentColor])
-
-  // Whether clicking opens viewer
-  const openInViewer = appearance.open_in_viewer !== false
 
   // Compute total size of assets
   const totalAssetSize = React.useMemo(() => {
@@ -1172,25 +855,23 @@ export function FolderShareViewer({
     return sum > 0 ? formatFileSize(sum) : null
   }, [assets])
 
-  // Compute total size of subfolders (approximate from asset sizes)
-  const totalFolderSize = React.useMemo(() => {
-    // We don't have individual subfolder sizes from the API,
-    // just show item count info instead
-    return null
-  }, [])
-
   // Fetch assets for current folder/page
   React.useEffect(() => {
-    let cancelled = false
+    const epoch = ++listingEpochRef.current
     setLoading(true)
+    setLoadingMore(false)
+    setLoadingMoreSubfolders(false)
     setError(null)
     setPage(1)
+    setSubfolderPage(1)
     setAssets([])
     setSubfolders([])
+    setSubfoldersTotal(0)
+    setHasMoreSubfolders(false)
     setSelectedAsset(null)
 
-    fetch(
-      `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=1&per_page=${perPage}${sessionParam}`,
+    fetchWithRateLimitRetry(
+      `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=1&per_page=${perPage}&subfolder_page=1&subfolder_per_page=${DOWNLOAD_ALL_PAGE_SIZE}${sessionParam}`,
       { credentials: 'include' },
     )
       .then((r) => {
@@ -1198,38 +879,100 @@ export function FolderShareViewer({
         return r.json() as Promise<FolderShareAssetsResponse>
       })
       .then((data) => {
-        if (cancelled) return
+        if (listingEpochRef.current !== epoch) return
+        const loadedSubfolders = data.subfolders ?? []
+        const sfTotal = data.subfolders_total ?? loadedSubfolders.length
         setAssets(data.assets ?? [])
-        setSubfolders(data.subfolders ?? [])
+        setSubfolders(loadedSubfolders)
         setTotal(data.total ?? 0)
         setPage(1)
+        setSubfoldersTotal(sfTotal)
+        setSubfolderPage(data.subfolder_page ?? 1)
+        setHasMoreSubfolders(Boolean(data.has_more_subfolders || loadedSubfolders.length < sfTotal))
       })
       .catch(() => {
-        if (!cancelled) setError('Failed to load contents')
+        if (listingEpochRef.current === epoch) setError('Failed to load contents')
       })
       .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (listingEpochRef.current === epoch) setLoading(false)
       })
 
-    return () => { cancelled = true }
-  }, [token, currentSubfolderId])
+    return () => {
+      listingEpochRef.current += 1
+    }
+  }, [token, currentSubfolderId, sessionParam])
 
   async function loadMore() {
+    const epoch = listingEpochRef.current
     const nextPage = page + 1
     setLoadingMore(true)
     try {
-      const r = await fetch(
-        `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=${nextPage}&per_page=${perPage}${sessionParam}`,
+      const r = await fetchWithRateLimitRetry(
+        `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=${nextPage}&per_page=${perPage}&subfolder_per_page=1${sessionParam}`,
         { credentials: 'include' },
       )
       if (!r.ok) throw new Error('Failed to load more')
       const data = (await r.json()) as FolderShareAssetsResponse
+      if (listingEpochRef.current !== epoch) return
       setAssets((prev) => [...prev, ...(data.assets ?? [])])
       setPage(nextPage)
     } catch {
       // silently fail
     } finally {
-      setLoadingMore(false)
+      if (listingEpochRef.current === epoch) setLoadingMore(false)
+    }
+  }
+
+  async function loadMoreSubfolders() {
+    const epoch = listingEpochRef.current
+    const nextSubfolderPage = subfolderPage + 1
+    setLoadingMoreSubfolders(true)
+    try {
+      const r = await fetchWithRateLimitRetry(
+        `${API_URL}/share/${token}/assets?${currentSubfolderId ? `folder_id=${currentSubfolderId}&` : ''}page=1&per_page=1&subfolder_page=${nextSubfolderPage}&subfolder_per_page=${DOWNLOAD_ALL_PAGE_SIZE}${sessionParam}`,
+        { credentials: 'include' },
+      )
+      if (!r.ok) throw new Error('Failed to load more folders')
+      const data = (await r.json()) as FolderShareAssetsResponse
+      if (listingEpochRef.current !== epoch) return
+      const incoming = data.subfolders ?? []
+      const seen = new Set(subfolders.map((sf) => sf.id))
+      const added = incoming.filter((sf) => !seen.has(sf.id))
+      const nextCount = subfolders.length + added.length
+      setSubfolders((prev) => {
+        const prevSeen = new Set(prev.map((sf) => sf.id))
+        return [...prev, ...incoming.filter((sf) => !prevSeen.has(sf.id))]
+      })
+      const sfTotal = data.subfolders_total ?? Math.max(subfoldersTotal, nextCount)
+      setSubfoldersTotal(sfTotal)
+      setSubfolderPage(nextSubfolderPage)
+      setHasMoreSubfolders(
+        data.has_more_subfolders != null
+          ? data.has_more_subfolders
+          : added.length > 0 && nextCount < sfTotal,
+      )
+    } catch {
+      // silently fail
+    } finally {
+      if (listingEpochRef.current === epoch) setLoadingMoreSubfolders(false)
+    }
+  }
+
+  async function onDownloadAllClick() {
+    if (downloadingAll) return
+    setDownloadingAll(true)
+    setDownloadError(null)
+    try {
+      const result = await handleDownloadAll(token, currentSubfolderId ?? null, shareSession)
+      if (result.traversalFailed) {
+        setDownloadError('Could not load all folder contents for download. Please try again.')
+      } else if (result.failedAssets.length > 0) {
+        setDownloadError(
+          `Could not download ${result.failedAssets.length} of ${result.attempted} file${result.attempted === 1 ? '' : 's'}. Please try again.`,
+        )
+      }
+    } finally {
+      setDownloadingAll(false)
     }
   }
 
@@ -1251,8 +994,7 @@ export function FolderShareViewer({
     setSearchQuery('')
   }
 
-  // Client-side search filter + sort
-  const sortBy = appearance.sort_by ?? 'created_at'
+  // Client-side search filter + saved sort order
   const filteredAssets = React.useMemo(() => {
     const list = searchQuery.trim()
       ? assets.filter((a) => a.name.toLowerCase().includes(searchQuery.toLowerCase().trim()))
@@ -1260,7 +1002,6 @@ export function FolderShareViewer({
     list.sort((a, b) => {
       if (sortBy === 'name') return a.name.localeCompare(b.name)
       if (sortBy === 'file_size') return (b.file_size ?? 0) - (a.file_size ?? 0)
-      // default: created_at desc
       return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     })
     return list
@@ -1271,14 +1012,17 @@ export function FolderShareViewer({
     : subfolders
 
   const hasMore = assets.length < total && !searchQuery.trim()
+  const showLoadMoreSubfolders = hasMoreSubfolders && !searchQuery.trim()
 
   // Summary text
+  const displayedFolderCount = Math.max(subfoldersTotal, subfolders.length)
+  const displayedAssetCount = Math.max(total, assets.length)
   const summaryParts: string[] = []
-  if (subfolders.length > 0) {
-    summaryParts.push(`${subfolders.length} Folder${subfolders.length === 1 ? '' : 's'}`)
+  if (displayedFolderCount > 0) {
+    summaryParts.push(`${displayedFolderCount} Folder${displayedFolderCount === 1 ? '' : 's'}`)
   }
-  if (assets.length > 0) {
-    summaryParts.push(`${assets.length} Asset${assets.length === 1 ? '' : 's'}`)
+  if (displayedAssetCount > 0) {
+    summaryParts.push(`${displayedAssetCount} Asset${displayedAssetCount === 1 ? '' : 's'}`)
   }
   const summaryText = summaryParts.join(', ')
 
@@ -1360,11 +1104,12 @@ export function FolderShareViewer({
         <div className="flex items-center gap-2 shrink-0">
           {allowDownload && (
             <button
-              className="flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-text-inverse bg-text-primary hover:opacity-90 transition-opacity"
-              onClick={() => handleDownloadAll(token, currentSubfolderId ?? null, shareSession)}
+              className="flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-text-inverse bg-text-primary hover:opacity-90 disabled:opacity-50 transition-opacity"
+              onClick={onDownloadAllClick}
+              disabled={downloadingAll}
             >
               <Download className="h-3 w-3" />
-              Download All
+              {downloadingAll ? 'Downloading…' : 'Download All'}
             </button>
           )}
           <button
@@ -1439,6 +1184,22 @@ export function FolderShareViewer({
 
           {/* Main scrollable content */}
           <div className="flex-1 overflow-y-auto px-5 py-5">
+            {downloadError && (
+              <div
+                role="alert"
+                className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-status-error/30 bg-status-error/10 px-3.5 py-2.5 text-xs text-status-error"
+              >
+                <span>{downloadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setDownloadError(null)}
+                  className="shrink-0 rounded p-0.5 hover:bg-status-error/15 transition-colors"
+                  aria-label="Dismiss download error"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             {loading ? (
               <p className="py-6"><span className="text-[13px] text-text-tertiary">Loading…</span></p>
             ) : error ? (
@@ -1458,22 +1219,35 @@ export function FolderShareViewer({
                 {filteredSubfolders.length > 0 && (
                   <section className="mb-6">
                     <SectionHeader
-                      label={filteredSubfolders.length === 1 ? 'Folder' : 'Folders'}
-                      count={filteredSubfolders.length}
-                      totalSize={totalFolderSize}
+                      label={filteredSubfolders.length === 1 && !showLoadMoreSubfolders ? 'Folder' : 'Folders'}
+                      count={searchQuery.trim() ? filteredSubfolders.length : displayedFolderCount}
+                      totalSize={null}
                       expanded={foldersExpanded}
                       onToggle={() => setFoldersExpanded((v) => !v)}
                     />
                     {foldersExpanded && (
-                      <div className={cn('grid gap-3 mt-2', gridCols)}>
-                        {filteredSubfolders.map((subfolder) => (
-                          <SubfolderCard
-                            key={subfolder.id}
-                            subfolder={subfolder}
-                            onClick={navigateToSubfolder}
-                          />
-                        ))}
-                      </div>
+                      <>
+                        <div className={cn('grid gap-3 mt-2', gridCols)}>
+                          {filteredSubfolders.map((subfolder) => (
+                            <SubfolderCard
+                              key={subfolder.id}
+                              subfolder={subfolder}
+                              onClick={navigateToSubfolder}
+                            />
+                          ))}
+                        </div>
+                        {showLoadMoreSubfolders && (
+                          <div className="flex justify-center mt-4">
+                            <button
+                              onClick={loadMoreSubfolders}
+                              disabled={loadingMoreSubfolders}
+                              className="flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium border border-border text-text-primary hover:bg-bg-tertiary hover:border-border-focus disabled:opacity-50 transition-colors"
+                            >
+                              {loadingMoreSubfolders ? 'Loading…' : 'Load more folders'}
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </section>
                 )}
@@ -1482,8 +1256,8 @@ export function FolderShareViewer({
                 {filteredAssets.length > 0 && (
                   <section>
                     <SectionHeader
-                      label={filteredAssets.length === 1 ? 'Asset' : 'Assets'}
-                      count={filteredAssets.length}
+                      label={filteredAssets.length === 1 && !hasMore ? 'Asset' : 'Assets'}
+                      count={searchQuery.trim() ? filteredAssets.length : displayedAssetCount}
                       totalSize={totalAssetSize}
                       expanded={assetsExpanded}
                       onToggle={() => setAssetsExpanded((v) => !v)}
@@ -1514,9 +1288,8 @@ export function FolderShareViewer({
                           </div>
                         ) : (
                           <div className="mt-2 rounded-lg border border-border overflow-hidden">
-                            {/* Column headers */}
-                            <div className="flex items-center gap-4 px-1 py-2 border-b border-border text-[12px] text-text-tertiary">
-                              <div className="h-14 w-14 shrink-0" />
+                            <div className="flex items-center gap-4 px-2 py-2 border-b border-border text-[12px] text-text-tertiary">
+                              <div className="h-5 w-14 shrink-0" />
                               <div className="flex-1 min-w-0">Name</div>
                               <div className="hidden sm:block w-24 text-right shrink-0">Size</div>
                               <div className="hidden sm:block w-28 shrink-0">Date</div>
@@ -1528,7 +1301,7 @@ export function FolderShareViewer({
                                 <div
                                   key={asset.id}
                                   className={cn(
-                                    'group flex items-center gap-4 py-2 px-1 cursor-pointer transition-colors hover:bg-bg-hover',
+                                    'group flex items-center gap-4 py-2 px-2 cursor-pointer transition-colors hover:bg-bg-hover',
                                     selectedAsset?.id === asset.id && 'bg-accent/5',
                                     i !== filteredAssets.length - 1 && 'border-b border-border',
                                   )}
@@ -1538,9 +1311,7 @@ export function FolderShareViewer({
                                   }}
                                   onDoubleClick={() => openInViewer && setViewingAsset(asset)}
                                 >
-                                  {/* Square thumbnail */}
                                   <ListRowThumb asset={asset} TypeIcon={TypeIcon} />
-                                  {/* Name + meta */}
                                   <div className="flex-1 min-w-0">
                                     <p className="text-sm font-medium text-text-primary truncate leading-snug">{asset.name}</p>
                                     <p className="text-xs text-text-tertiary mt-0.5 truncate">
@@ -1548,22 +1319,22 @@ export function FolderShareViewer({
                                       {formatShortDate(asset.created_at)}
                                     </p>
                                   </div>
-                                  {/* File size */}
                                   <span className="hidden sm:block w-24 text-right text-sm text-text-tertiary tabular-nums shrink-0">
-                                    {asset.file_size != null ? formatFileSize(asset.file_size) : '-'}
+                                    {formatFileSize(asset.file_size)}
                                   </span>
-                                  {/* Date */}
                                   <span className="hidden sm:block w-28 text-xs text-text-tertiary shrink-0">
-                                    {formatDate(asset.created_at)}
+                                    {formatFullDate(asset.created_at)}
                                   </span>
-                                  {/* Download */}
                                   {allowDownload && (
                                     <button
-                                      className="w-7 shrink-0 flex items-center justify-center h-7 rounded text-text-tertiary opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-text-primary transition-all"
-                                      onClick={(e) => { e.stopPropagation(); handleDownload(token, asset.id, shareSession) }}
+                                      className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-tertiary transition-colors shrink-0"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        handleDownload(token, asset.id, shareSession)
+                                      }}
                                       title="Download"
                                     >
-                                      <Download className="h-4 w-4" />
+                                      <Download className="h-3.5 w-3.5" />
                                     </button>
                                   )}
                                 </div>
@@ -1597,7 +1368,7 @@ export function FolderShareViewer({
             <div className="flex items-center justify-end">
               {!loading && (
                 <p className="text-xs tabular-nums text-text-tertiary">
-                  {assets.length + subfolders.length} item{assets.length + subfolders.length === 1 ? '' : 's'}
+                  {displayedAssetCount + displayedFolderCount} item{displayedAssetCount + displayedFolderCount === 1 ? '' : 's'}
                 </p>
               )}
             </div>

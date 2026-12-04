@@ -1,5 +1,4 @@
 """A transcode error must not carry the presigned input URL, and must say why ffmpeg failed."""
-import asyncio
 import json
 import subprocess
 from unittest.mock import MagicMock, patch
@@ -29,14 +28,14 @@ def test_host_less_request_lines_and_sigv2_are_covered_and_ordinary_queries_are_
 def _failing_transcode(error: Exception) -> str:
     s3 = MagicMock()
     s3.generate_presigned_url.return_value = SIGNED
-    job = TranscodeJob(media_id="m", version_id="v", input_s3_key="raw/k", output_s3_prefix="processed/k")
+    job = TranscodeJob(version_id="v", input_s3_key="raw/k", output_s3_prefix="processed/k")
     probe = MagicMock(stdout=json.dumps({"streams": [{"codec_type": "video", "width": 1920, "height": 1080}]}))
     with (
         patch("packages.transcoder.ffmpeg_transcoder.subprocess.run", return_value=probe),
         patch("packages.transcoder.ffmpeg_transcoder.resolve_backend", return_value="software"),
         patch.object(FFmpegTranscoder, "_run_ffmpeg_with_progress", side_effect=error),
     ):
-        result = asyncio.run(FFmpegTranscoder(s3, "bucket").transcode(job))
+        result = FFmpegTranscoder(s3, "bucket").transcode(job)
     assert result.success is False
     return result.error
 

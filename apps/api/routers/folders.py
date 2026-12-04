@@ -365,21 +365,7 @@ def get_folder_tree(
     ).all()
 
     # Batch-compute item counts (avoid N+1 queries)
-    folder_ids = [f.id for f in all_folders]
-
-    subfolder_counts = dict(
-        db.query(Folder.parent_id, func.count(Folder.id))
-        .filter(Folder.parent_id.in_(folder_ids), Folder.deleted_at.is_(None))
-        .group_by(Folder.parent_id)
-        .all()
-    ) if folder_ids else {}
-
-    asset_counts = dict(
-        db.query(Asset.folder_id, func.count(Asset.id))
-        .filter(Asset.folder_id.in_(folder_ids), Asset.deleted_at.is_(None))
-        .group_by(Asset.folder_id)
-        .all()
-    ) if folder_ids else {}
+    item_counts = _batch_item_counts(db, [f.id for f in all_folders])
 
     # Build tree in Python
     folder_map: dict[uuid.UUID, FolderTreeNode] = {}
@@ -388,7 +374,7 @@ def get_folder_tree(
             id=f.id,
             name=f.name,
             parent_id=f.parent_id,
-            item_count=(subfolder_counts.get(f.id, 0) + asset_counts.get(f.id, 0)),
+            item_count=item_counts.get(f.id, 0),
         )
 
     roots: list[FolderTreeNode] = []

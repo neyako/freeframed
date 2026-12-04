@@ -70,20 +70,13 @@ export const TARGET_PRESETS: { label: string; seconds: number }[] = [
   { label: 'TikTok', seconds: 600 },
 ]
 
-function clock(seconds: number, tenths: boolean): string {
+function clock(seconds: number): string {
   const m = Math.floor(seconds / 60)
-  const s = seconds - m * 60
-  const secs = tenths ? s.toFixed(1).padStart(4, '0') : String(Math.floor(s)).padStart(2, '0')
-  return `${m}:${secs}`
-}
-
-/** "0:06 → 0:08"; short ranges get tenths so 2.05–2.78s isn't "0:02 → 0:02". */
-export function formatRange(start: number, end: number): string {
-  const tenths = end - start < 10
-  return `${clock(start, tenths)} → ${clock(end, tenths)}`
+  const s = Math.floor(seconds - m * 60)
+  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 /** Length of a range: "0:13", or "0.7s" under ten seconds. */
 export function formatSpan(seconds: number): string {
-  return seconds < 10 ? `${seconds.toFixed(1)}s` : clock(seconds, false)
+  return seconds < 10 ? `${seconds.toFixed(1)}s` : clock(seconds)
 }

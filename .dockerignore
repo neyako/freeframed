@@ -1,6 +1,11 @@
 .git
 .omo/
 .playwright-cli/
+.venv/
+.pytest_cache/
+data/
+docs/
+apps/api/tests/
 node_modules
 **/node_modules
 .next

@@ -3,8 +3,6 @@ from pydantic import BaseModel, field_validator
 
 class WorkspaceResponse(BaseModel):
     name: str
-    logo_dark: str | None = None
-    logo_light: str | None = None
 
     model_config = {"from_attributes": True}
 

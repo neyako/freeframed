@@ -1,5 +1,5 @@
-import uuid
 import logging
+import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -13,10 +13,9 @@ from ..schemas.approval import ApprovalCreate, ApprovalResponse
 from ..schemas.comment import AuthorInfo
 from ..services.approval_service import get_active_version, upsert_approval
 from ..services import avatar_service
-from ..services.permissions import require_asset_access
+from ..services.email_service import send_approval_email
+from ..services.permissions import get_asset_or_404, require_asset_access
 from ..services.workspace_service import get_workspace_name
-from ..tasks.email_tasks import send_approval_email
-from ..tasks.celery_app import send_task_safe
 from ..config import settings
 
 router = APIRouter(tags=["approvals"])
@@ -39,11 +38,45 @@ def _creator_to_email(db: Session, asset: Asset, current_user: User) -> User | N
     ).first()
 
 
-def _get_asset(db: Session, asset_id: uuid.UUID) -> Asset:
-    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
-    if not asset:
-        raise HTTPException(status_code=404, detail="Asset not found")
-    return asset
+def _record_decision(
+    asset_id: uuid.UUID,
+    body: ApprovalCreate,
+    decision: ApprovalStatus,
+    db: Session,
+    current_user: User,
+) -> Approval:
+    _require_human_reviewer(current_user)
+    asset = get_asset_or_404(db, asset_id)
+    require_asset_access(db, asset, current_user)
+    version = get_active_version(db, asset, body.version_id)
+    version_creator_id = version.created_by if version.created_by is not None else asset.created_by
+    if version_creator_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot review your own upload",
+        )
+
+    approval = upsert_approval(db, asset, body.version_id, current_user, decision, body.note)
+
+    creator = _creator_to_email(db, asset, current_user)
+    workspace_name = get_workspace_name(db)
+    email_payload = None if creator is None else {
+        "to_email": creator.email,
+        "reviewer_name": current_user.name,
+        "asset_name": asset.name,
+        "status": decision.value,
+        "asset_link": f"{settings.frontend_url}/assets/{asset_id}",
+        "note": body.note,
+        "workspace_name": workspace_name,
+    }
+    db.commit()
+    if email_payload is not None:
+        try:
+            send_approval_email(**email_payload)
+        except RuntimeError:
+            logger.warning("Failed to start approval email dispatch")
+
+    return approval
 
 
 @router.post("/assets/{asset_id}/approve", response_model=ApprovalResponse)
@@ -53,38 +86,7 @@ def approve_asset(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _require_human_reviewer(current_user)
-    asset = _get_asset(db, asset_id)
-    require_asset_access(db, asset, current_user)
-    version = get_active_version(db, asset, body.version_id)
-    version_creator_id = version.created_by if version.created_by is not None else asset.created_by
-    if version_creator_id == current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You cannot review your own upload",
-        )
-
-    approval = upsert_approval(db, asset, body.version_id, current_user, ApprovalStatus.approved, body.note)
-
-    creator = _creator_to_email(db, asset, current_user)
-    workspace_name = get_workspace_name(db)
-    email_payload = None if creator is None else {
-        "to_email": creator.email,
-        "reviewer_name": current_user.name,
-        "asset_name": asset.name,
-        "status": "approved",
-        "asset_link": f"{settings.frontend_url}/assets/{asset_id}",
-        "note": body.note,
-        "workspace_name": workspace_name,
-    }
-    db.commit()
-    if email_payload is not None:
-        try:
-            send_task_safe(send_approval_email, **email_payload)
-        except RuntimeError:
-            logger.warning("Failed to start approval email dispatch")
-
-    return approval
+    return _record_decision(asset_id, body, ApprovalStatus.approved, db, current_user)
 
 
 @router.post("/assets/{asset_id}/reject", response_model=ApprovalResponse)
@@ -94,38 +96,7 @@ def reject_asset(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _require_human_reviewer(current_user)
-    asset = _get_asset(db, asset_id)
-    require_asset_access(db, asset, current_user)
-    version = get_active_version(db, asset, body.version_id)
-    version_creator_id = version.created_by if version.created_by is not None else asset.created_by
-    if version_creator_id == current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You cannot review your own upload",
-        )
-
-    approval = upsert_approval(db, asset, body.version_id, current_user, ApprovalStatus.rejected, body.note)
-
-    creator = _creator_to_email(db, asset, current_user)
-    workspace_name = get_workspace_name(db)
-    email_payload = None if creator is None else {
-        "to_email": creator.email,
-        "reviewer_name": current_user.name,
-        "asset_name": asset.name,
-        "status": "rejected",
-        "asset_link": f"{settings.frontend_url}/assets/{asset_id}",
-        "note": body.note,
-        "workspace_name": workspace_name,
-    }
-    db.commit()
-    if email_payload is not None:
-        try:
-            send_task_safe(send_approval_email, **email_payload)
-        except RuntimeError:
-            logger.warning("Failed to start approval email dispatch")
-
-    return approval
+    return _record_decision(asset_id, body, ApprovalStatus.rejected, db, current_user)
 
 
 @router.delete("/assets/{asset_id}/approval", status_code=status.HTTP_204_NO_CONTENT)
@@ -136,7 +107,7 @@ def withdraw_approval(
     current_user: User = Depends(get_current_user),
 ):
     """Undo the caller's approve/reject on a version."""
-    asset = _get_asset(db, asset_id)
+    asset = get_asset_or_404(db, asset_id)
     require_asset_access(db, asset, current_user)
     get_active_version(db, asset, version_id)
     approval = db.query(Approval).filter(
@@ -156,7 +127,7 @@ def list_approvals(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    asset = _get_asset(db, asset_id)
+    asset = get_asset_or_404(db, asset_id)
     require_asset_access(db, asset, current_user)
     get_active_version(db, asset, version_id)
     approvals = db.query(Approval).filter(

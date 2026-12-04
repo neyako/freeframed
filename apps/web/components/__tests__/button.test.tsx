@@ -14,8 +14,8 @@ describe('Button component', () => {
     expect(button.className).toContain('bg-accent')
   })
 
-  it('solid variant has correct classes', () => {
-    render(<Button variant="solid">Solid</Button>)
+  it('primary variant has correct classes', () => {
+    render(<Button variant="primary">Primary</Button>)
     const button = screen.getByRole('button')
     expect(button.className).toContain('bg-text-primary')
   })

@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from enum import Enum as PyEnum
 from typing import Optional
 from sqlalchemy import String, Boolean, DateTime, ForeignKey, Float, Integer, BigInteger, func, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -9,10 +8,6 @@ try:
     from ..database import Base
 except ImportError:
     from database import Base
-
-class CommentVisibility(str, PyEnum):
-    public = "public"
-    internal = "internal"
 
 class Comment(Base):
     __tablename__ = "comments"

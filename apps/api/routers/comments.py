@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, aliased
 from ..config import settings
 from ..database import get_db
 from ..middleware.auth import get_current_user, get_optional_user
+from ..middleware.rate_limit import rate_limit
 from ..models.asset import Asset, AssetType, AssetVersion, MediaFile, ProcessingStatus
 from ..models.comment import Annotation, Comment, CommentAttachment, CommentReaction
 from ..models.user import User, UserStatus, GuestUser
@@ -34,14 +35,14 @@ from ..services import comment_export, s3_service
 from ..services import avatar_service
 from ..services.permissions import (
     can_access_asset,
+    get_asset_or_404 as _get_asset,
     require_asset_access,
     resolve_share_version,
     validate_asset_in_share,
     validate_share_link_with_session,
 )
+from ..services.email_service import send_mention_email
 from ..services.workspace_service import get_workspace_name
-from ..tasks.email_tasks import send_mention_email
-from ..tasks.celery_app import send_task_safe
 
 router = APIRouter(tags=["comments"])
 
@@ -57,13 +58,6 @@ _START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2}$")
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
-
-def _get_asset(db: Session, asset_id: uuid.UUID) -> Asset:
-    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
-    if not asset:
-        raise HTTPException(status_code=404, detail="Asset not found")
-    return asset
-
 
 def _get_active_version(
     db: Session,
@@ -350,7 +344,6 @@ def _send_mention_emails(db: Session, comment: Comment, asset: Asset, body: str,
     """Email every @mentioned user.
     Uses explicit mention_user_ids if provided, else falls back to parsing @email from body."""
     from ..services.auth_service import get_user_by_email
-    from ..config import settings
 
     mentioned_users = []
 
@@ -381,7 +374,7 @@ def _send_mention_emails(db: Session, comment: Comment, asset: Asset, body: str,
     workspace_name = get_workspace_name(db)
     for user in mentioned_users:
         asset_link = f"{settings.frontend_url}/projects/{asset.project_id}/assets/{asset.id}"
-        send_task_safe(send_mention_email,
+        send_mention_email(
             to_email=user.email,
             mentioner_name=author_name,
             asset_name=asset.name,
@@ -728,19 +721,9 @@ def create_attachment(
     # Generate S3 key
     key = f"comment-attachments/{comment_id}/{uuid.uuid4()}/{body.file_name}"
 
-    # Presigned PUT the browser uploads to: must use the public endpoint
-    # (the internal one is unreachable from outside the container).
-    s3 = s3_service._get_presign_client()
-    upload_url = s3.generate_presigned_url(
-        "put_object",
-        Params={
-            "Bucket": settings.s3_bucket,
-            "Key": key,
-            "ContentType": content_type,
-            # Signed, so the upload can't exceed the size checked above
-            "ContentLength": body.file_size,
-        },
-        ExpiresIn=3600,
+    # Signed with ContentLength so the upload can't exceed the size checked above.
+    upload_url = s3_service.generate_presigned_put_url(
+        key, content_type, content_length=body.file_size
     )
 
     # Save attachment record
@@ -964,7 +947,10 @@ def export_comments(
 
 # ── Guest comments (via share link) ───────────────────────────────────────────
 
-@router.get("/share/{token}/comments")
+@router.get(
+    "/share/{token}/comments",
+    dependencies=[Depends(rate_limit("share_comments_read", 120, 60))],
+)
 def list_share_comments(
     token: str,
     asset_id: Optional[uuid.UUID] = None,
@@ -1018,7 +1004,11 @@ def list_share_comments(
     return [_assemble_comment_response(comment, data) for comment in top_level]
 
 
-@router.delete("/share/{token}/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/share/{token}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit("share_comment_delete", 30, 60))],
+)
 def delete_share_comment(
     token: str,
     comment_id: uuid.UUID,
@@ -1061,7 +1051,12 @@ def delete_share_comment(
     db.commit()
 
 
-@router.post("/share/{token}/comment", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/share/{token}/comment",
+    response_model=CommentResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("share_comment_create", 30, 60))],
+)
 def guest_comment(
     token: str,
     body: GuestCommentCreate,

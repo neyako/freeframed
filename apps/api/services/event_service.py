@@ -21,13 +21,6 @@ def _get_redis():
     return aioredis.Redis(connection_pool=_pool)
 
 
-async def publish(project_id: str, event_type: str, payload: dict) -> None:
-    """Publish an event to a Redis channel for the project."""
-    r = _get_redis()
-    message = json.dumps({"type": event_type, "payload": payload})
-    await r.publish(f"project:{project_id}", message)
-
-
 def _format(data) -> str:
     try:
         parsed = json.loads(data)

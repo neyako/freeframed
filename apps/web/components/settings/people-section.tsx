@@ -25,8 +25,6 @@ function statusLabel(person: User): string {
       return 'Invite pending'
     case 'deactivated':
       return 'Deactivated'
-    case 'pending_verification':
-      return 'Unverified'
   }
 }
 

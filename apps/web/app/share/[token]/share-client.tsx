@@ -1,10 +1,26 @@
 'use client'
 
 import * as React from 'react'
+import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/button'
 import { Wordmark } from '@/components/shared/wordmark'
-import { FolderShareViewer, ShareReviewScreen } from '@/components/share/folder-share-viewer'
-import type { Asset, SharePermission, ShareLinkAppearance } from '@/types'
+import type { Asset, ShareLinkAppearance, SharePermission } from '@/types'
+
+const ShareLoadingFallback = () => (
+  <div className="flex min-h-screen items-center justify-center bg-bg-primary">
+    <span className="text-[13px] text-text-tertiary">Loading…</span>
+  </div>
+)
+
+const FolderShareViewer = dynamic(
+  () => import('@/components/share/folder-share-viewer').then((m) => m.FolderShareViewer),
+  { ssr: false, loading: ShareLoadingFallback },
+)
+
+const ShareReviewScreen = dynamic(
+  () => import('@/components/share/share-review-screen').then((m) => m.ShareReviewScreen),
+  { ssr: false, loading: ShareLoadingFallback },
+)
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -152,13 +168,11 @@ export function SharePageClient({
         stage: 'folder_ready'
         folderName: string
         title: string
-        description: string | null
         createdByName: string | null
         viewerName: string | null
         permission: SharePermission
         allowDownload: boolean
-        showVersions: boolean
-        appearance: ShareLinkAppearance
+        appearance: ShareLinkAppearance | null
         watermark: string | null
       }
 
@@ -231,29 +245,16 @@ export function SharePageClient({
 
       // Folder share mode
       if (data.folder_id && !data.asset_id) {
-        const defaultAppearance: ShareLinkAppearance = {
-          layout: 'grid',
-          theme: 'dark',
-          accent_color: null,
-          open_in_viewer: true,
-          sort_by: 'created_at',
-          card_size: 'm',
-          aspect_ratio: 'landscape',
-          thumbnail_scale: 'fill',
-          show_card_info: true,
-        }
         const folderName = data.folder_name ?? 'Shared'
         setState({
           stage: 'folder_ready',
           folderName,
           title: data.title ?? folderName,
-          description: data.description ?? null,
           createdByName: data.created_by_name ?? null,
           viewerName: data.viewer_name ?? null,
           permission: data.permission,
           allowDownload: data.allow_download ?? false,
-          showVersions: data.show_versions ?? true,
-          appearance: { ...defaultAppearance, ...(data.appearance ?? {}) },
+          appearance: data.appearance ?? null,
           watermark,
         })
         return
@@ -331,12 +332,10 @@ export function SharePageClient({
         shareSession={shareSession}
         folderName={state.folderName}
         title={state.title}
-        description={state.description}
         createdByName={state.createdByName}
         viewerName={state.viewerName}
         permission={state.permission}
         allowDownload={state.allowDownload}
-        showVersions={state.showVersions}
         appearance={state.appearance}
         watermark={state.watermark}
       />

@@ -250,11 +250,8 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
         if (frag.type !== 'main' || frag.sn === 'initSegment' || frag.stats.aborted) return
         saveBandwidth(hls.bandwidthEstimate)
       })
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Safari native HLS
-      video.src = src
     } else {
-      // Direct URL (mp4, mp3, etc.)
+      // Safari native HLS or direct URL (mp4, mp3, etc.)
       video.src = src
     }
 

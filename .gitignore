@@ -222,8 +222,9 @@ skills-lock.json
 
 # Internal dev planning docs
 docs/superpowers/
-CLAUDE.md
-!CLAUDE.md
+
+# Local all-in-one bind-mount data
+data/
 
 .DS_Store
 .worktrees/

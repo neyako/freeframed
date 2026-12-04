@@ -2,11 +2,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { api, ApiError } from '../api'
 
 vi.mock('../auth', () => ({
-  getAccessToken: vi.fn(() => null),
   refreshAccessToken: vi.fn(() => Promise.resolve(null)),
 }))
 
-import { getAccessToken, refreshAccessToken } from '../auth'
+import { refreshAccessToken } from '../auth'
 
 const AUTH_ENDPOINTS = ['/auth/login', '/auth/refresh', '/auth/logout'] as const
 
@@ -30,30 +29,6 @@ describe('API client', () => {
 
     const result = await api.get('/test')
     expect(result).toEqual(mockData)
-  })
-
-  it('adds Bearer token header when token exists', async () => {
-    vi.mocked(getAccessToken).mockReturnValue('my-token')
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: {
-        get: (key: string) => key === 'content-type' ? 'application/json' : null,
-      },
-      json: () => Promise.resolve({}),
-      text: () => Promise.resolve('{}'),
-    }))
-
-    await api.get('/test')
-
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          Authorization: 'Bearer my-token',
-        }),
-      }),
-    )
   })
 
   it('throws ApiError on non-OK response', async () => {

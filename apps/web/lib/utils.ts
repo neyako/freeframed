@@ -103,14 +103,6 @@ export function formatAgo(date: string, now: number = Date.now()): string {
 }
 
 /**
- * Truncate a string to the given length, appending "..." if truncated
- */
-export function truncate(str: string, length: number): string {
-  if (str.length <= length) return str
-  return str.slice(0, length) + '...'
-}
-
-/**
  * The expiry instant for a day picked in an `<input type="date">`: the last
  * millisecond of that day in the user's local time zone, as an ISO string.
  *

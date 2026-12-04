@@ -29,7 +29,6 @@ def test_create_schema_rejects_watermarked_download_before_db_access() -> None:
         "is_enabled",
         "show_versions",
         "show_watermark",
-        "appearance",
         "allow_download",
     ],
 )

@@ -50,7 +50,6 @@ def _mock_user(
 _HASH_PATCH = "apps.api.routers.auth.hash_password"
 _VERIFY_PATCH = "apps.api.routers.auth.verify_password"
 _FORGOT_PASSWORD_DETAIL = "If that email is registered, a reset link has been sent."
-_INVITE_ONLY_DETAIL = "Registration is invite-only"
 
 
 def _assert_auth_cookies(response) -> None:
@@ -64,42 +63,6 @@ def _assert_auth_cookies(response) -> None:
             assert "Secure" in cookie
         else:
             assert "Secure" not in cookie
-
-
-@pytest.mark.parametrize("email_exists", [False, True])
-def test_register_is_invite_only_without_touching_user_data(client, mock_db, email_exists):
-    existing = _mock_user("duplicate@example.com") if email_exists else None
-
-    def populate_registration_fields(user) -> None:
-        user.id = uuid.uuid4()
-        user.avatar_url = None
-        user.email_verified = False
-        user.is_superadmin = False
-        user.preferences = {}
-
-    mock_db.refresh.side_effect = populate_registration_fields
-
-    with (
-        patch("apps.api.routers.auth.get_user_by_email", return_value=existing) as get_user,
-        patch(_HASH_PATCH, return_value=_FAKE_HASH) as hash_password,
-    ):
-        resp = client.post(
-            "/auth/register",
-            json={
-                "email": "synthetic@example.com",
-                "name": "Synthetic User",
-                "password": "fixed-test-password",
-            },
-        )
-
-    assert resp.status_code == 403
-    assert resp.json() == {"detail": _INVITE_ONLY_DETAIL}
-    get_user.assert_not_called()
-    hash_password.assert_not_called()
-    mock_db.add.assert_not_called()
-    mock_db.flush.assert_not_called()
-    mock_db.commit.assert_not_called()
-    mock_db.refresh.assert_not_called()
 
 
 def test_login_success(client, mock_db):
@@ -195,7 +158,7 @@ def test_forgot_password_unknown_email_returns_generic_response(client):
     with (
         patch("apps.api.routers.auth.get_user_by_email", return_value=None),
         patch("apps.api.routers.auth.store_password_reset_token") as store_token,
-        patch("apps.api.routers.auth.send_task_safe") as send_task,
+        patch("apps.api.routers.auth.send_password_reset_email") as send_email,
     ):
         resp = client.post(
             "/auth/forgot-password",
@@ -205,7 +168,7 @@ def test_forgot_password_unknown_email_returns_generic_response(client):
     assert resp.status_code == 200
     assert resp.json() == {"detail": _FORGOT_PASSWORD_DETAIL}
     store_token.assert_not_called()
-    send_task.assert_not_called()
+    send_email.assert_not_called()
 
 
 def test_forgot_password_known_user_dispatches_reset_email(client):
@@ -215,7 +178,7 @@ def test_forgot_password_known_user_dispatches_reset_email(client):
         patch("apps.api.routers.auth.get_user_by_email", return_value=user),
         patch("apps.api.routers.auth.secrets.token_urlsafe", return_value="reset-token"),
         patch("apps.api.routers.auth.store_password_reset_token") as store_token,
-        patch("apps.api.routers.auth.send_task_safe") as send_task,
+        patch("apps.api.routers.auth.send_password_reset_email") as send_email,
     ):
         resp = client.post(
             "/auth/forgot-password",
@@ -225,8 +188,7 @@ def test_forgot_password_known_user_dispatches_reset_email(client):
     assert resp.status_code == 200
     assert resp.json() == {"detail": _FORGOT_PASSWORD_DETAIL}
     store_token.assert_called_once_with("reset-token", str(user.id))
-    task, to_email, reset_url = send_task.call_args.args
-    assert getattr(task, "name", "").endswith("send_password_reset_email")
+    to_email, reset_url = send_email.call_args.args
     assert to_email == user.email
     assert reset_url == "http://localhost:3000/reset-password/reset-token"
 
@@ -238,7 +200,7 @@ def test_forgot_password_deactivated_user_does_not_dispatch_email(client):
     with (
         patch("apps.api.routers.auth.get_user_by_email", return_value=user),
         patch("apps.api.routers.auth.store_password_reset_token") as store_token,
-        patch("apps.api.routers.auth.send_task_safe") as send_task,
+        patch("apps.api.routers.auth.send_password_reset_email") as send_email,
     ):
         resp = client.post(
             "/auth/forgot-password",
@@ -248,7 +210,7 @@ def test_forgot_password_deactivated_user_does_not_dispatch_email(client):
     assert resp.status_code == 200
     assert resp.json() == {"detail": _FORGOT_PASSWORD_DETAIL}
     store_token.assert_not_called()
-    send_task.assert_not_called()
+    send_email.assert_not_called()
 
 
 def test_reset_password_invalid_token_returns_400(client):
@@ -462,7 +424,7 @@ def test_invite_resurrects_soft_deleted_user(client, auth_headers, mock_db, test
     deleted.deleted_at = datetime.now(timezone.utc)
     mock_db.first.return_value = deleted
 
-    with patch("apps.api.routers.users.send_task_safe"):
+    with patch("apps.api.routers.users.send_invite_email"):
         resp = client.post(
             "/users/invite",
             headers=auth_headers,

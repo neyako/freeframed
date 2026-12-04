@@ -22,13 +22,11 @@ We will acknowledge your report within **48 hours** and provide a timeline for t
 
 ## Security Practices
 
-- All authentication uses JWT with short-lived access tokens (15 min) and refresh tokens (7 days)
+- All authentication uses httpOnly JWT cookies with short-lived access tokens (15 min) and rotating refresh tokens (7 days), plus SHA-256 hashed API tokens for agent accounts
 - Passwords are hashed with bcrypt
-- Magic codes use `secrets.randbelow()` (cryptographically secure)
-- Global rate limiting (600 read / 300 write per minute per user)
-- Per-endpoint rate limiting on sensitive routes (auth, share, setup)
+- Per-endpoint rate limiting on sensitive routes (auth, share, setup, embeds)
 - Share links support password protection with Redis-backed sessions
 - Upload endpoints verify ownership before presigning
 - SSE events require project membership
 - HLS streaming uses token-authenticated proxy with directory traversal prevention
-- All entities use soft delete for audit trails
+- Entities use soft delete by default, with scheduled retention purge for expired trash

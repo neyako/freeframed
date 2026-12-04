@@ -1,10 +1,10 @@
 import uuid
 import sys
 import os
-import asyncio  # noqa  # noqa: ANYIO_OK - Celery worker bridges async calls from sync tasks.
 import json
 import logging
 from dataclasses import dataclass
+from sqlalchemy import text
 
 # Ensure the workspace root is on the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
@@ -13,6 +13,7 @@ from .celery_app import celery_app
 from ..database import SessionLocal
 from ..models.asset import AssetVersion, FileType, MediaFile, ProcessingStatus, AssetType
 from ..models.asset import Asset
+from ..services.redis_service import get_redis
 from ..services.s3_service import get_s3_client
 from ..config import settings
 from packages.transcoder.redact import redact_presigned_urls
@@ -28,28 +29,111 @@ class TranscodeProcessingError(Exception):
         return f"Transcode failed: {self.error}"
 
 
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
+def _transcode_lock_key(version_id: uuid.UUID) -> int:
+    """Derive a deterministic signed 64-bit Postgres advisory lock key for a version."""
+    return int.from_bytes(version_id.bytes[:8], "big", signed=True)
+
+
+def _try_claim_transcode_lock(db, version_id: uuid.UUID):
+    """Acquire a non-blocking per-version session advisory lock on a dedicated connection.
+
+    Keeping the lock on its own checked-out connection prevents db.commit() /
+    db.rollback() inside process_asset from returning the locked connection to
+    the pool while transcoding is still in flight. Returns (claimed, lock_conn).
+    """
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    engine = getattr(bind, "engine", bind)
+    lock_conn = engine.connect() if engine is not None and hasattr(engine, "connect") else None
+    target = lock_conn if lock_conn is not None else db
+    claimed = False
     try:
-        return loop.run_until_complete(coro)
+        claimed = bool(
+            target.execute(
+                text("SELECT pg_try_advisory_lock(:key)"),
+                {"key": _transcode_lock_key(version_id)},
+            ).scalar()
+        )
+        if lock_conn is not None:
+            # End the implicit transaction so the connection stays "idle" (not
+            # "idle in transaction") while still holding the session lock.
+            lock_conn.commit()
+    except Exception:
+        if lock_conn is not None:
+            if claimed:
+                try:
+                    lock_conn.invalidate()
+                except Exception:
+                    pass
+            lock_conn.close()
+        raise
+    if not claimed and lock_conn is not None:
+        lock_conn.close()
+        return False, None
+    return claimed, lock_conn
+
+
+def _release_transcode_lock(db, lock_conn, version_id: uuid.UUID) -> None:
+    """Release the per-version session advisory lock and close its dedicated connection."""
+    target = lock_conn if lock_conn is not None else db
+    try:
+        target.rollback()
+        target.execute(
+            text("SELECT pg_advisory_unlock(:key)"),
+            {"key": _transcode_lock_key(version_id)},
+        )
+        if lock_conn is not None:
+            lock_conn.commit()
+    except Exception:
+        log.warning(
+            "Failed to release transcode lock for version %s; invalidating DB connection",
+            version_id,
+            exc_info=True,
+        )
+        try:
+            target.invalidate()
+        except Exception:
+            pass
     finally:
-        loop.close()
+        if lock_conn is not None:
+            lock_conn.close()
 
 
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=60)
 def process_asset(self, asset_id: str, version_id: str):
     """Main processing task dispatched after upload completes."""
+    asset_uuid = uuid.UUID(asset_id)
+    version_uuid = uuid.UUID(version_id)
     db = SessionLocal()
+    claimed = False
+    lock_conn = None
     try:
-        version = db.query(AssetVersion).filter(AssetVersion.id == uuid.UUID(version_id)).first()
-        if not version:
-            return  # version already cleaned up
+        claimed, lock_conn = _try_claim_transcode_lock(db, version_uuid)
+        if not claimed:
+            log.info("Transcode already in progress for version %s; skipping duplicate task", version_id)
+            return
 
-        asset = db.query(Asset).filter(Asset.id == uuid.UUID(asset_id)).first()
+        version = (
+            db.query(AssetVersion)
+            .filter(
+                AssetVersion.id == version_uuid,
+                AssetVersion.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if not version or version.processing_status == ProcessingStatus.ready:
+            return  # already cleaned up or transcoded
+
+        asset = (
+            db.query(Asset)
+            .filter(
+                Asset.id == asset_uuid,
+                Asset.deleted_at.is_(None),
+            )
+            .first()
+        )
         if not asset:
-            if version:
-                version.processing_status = ProcessingStatus.failed
-                db.commit()
+            version.processing_status = ProcessingStatus.failed
+            db.commit()
             return
 
         media_file = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
@@ -99,6 +183,8 @@ def process_asset(self, asset_id: str, version_id: str):
             raise
 
     finally:
+        if claimed:
+            _release_transcode_lock(db, lock_conn, version_uuid)
         db.close()
 
 
@@ -109,12 +195,10 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
     transcoder = FFmpegTranscoder(
         s3,
         settings.s3_bucket,
-        settings.s3_endpoint,
         hwaccel=settings.transcode_hwaccel,
         vaapi_device=settings.transcode_vaapi_device,
     )
     job = TranscodeJob(
-        media_id=str(asset.id),
         version_id=str(version.id),
         input_s3_key=media_file.s3_key_raw,
         output_s3_prefix=output_prefix,
@@ -128,7 +212,7 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
             "percent": int(percent),
         })
 
-    result = _run_async(transcoder.transcode(job, progress_callback=_on_progress))
+    result = transcoder.transcode(job, progress_callback=_on_progress)
 
     if result.no_video_stream:
         # Browsers type an audio-only .mp4/.mpg as video/*, which routed it here.
@@ -145,8 +229,8 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
         raise TranscodeProcessingError(result.error)
 
     media_file.s3_key_processed = result.hls_prefix
-    if result.thumbnail_keys:
-        media_file.s3_key_thumbnail = result.thumbnail_keys[0]
+    if result.thumbnail_key:
+        media_file.s3_key_thumbnail = result.thumbnail_key
     if result.duration_seconds:
         media_file.duration_seconds = result.duration_seconds
     if result.width:
@@ -181,11 +265,9 @@ def _process_image(db, asset, version, media_file, s3, output_prefix):
 def _publish_event(project_id: str, event_type: str, payload: dict):
     """Publish SSE event via Redis from Celery worker context."""
     try:
-        import redis as sync_redis
-        r = sync_redis.from_url(settings.redis_url, decode_responses=True)
+        r = get_redis()
         message = json.dumps({"type": event_type, "payload": payload})
         r.publish(f"project:{project_id}", message)
-        r.close()
     except Exception:  # noqa  # noqa: BROAD_EXCEPT_OK - SSE publish is best-effort.
         return
 

@@ -46,7 +46,6 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:3000"
     cors_origins: str | None = None
     setup_token: str | None = None
-    transcoder_engine: str = "ffmpeg"
     transcode_hwaccel: str = "auto"
     transcode_vaapi_device: str = "/dev/dri/renderD128"
 
@@ -54,9 +53,6 @@ class Settings(BaseSettings):
     # bounds the real ceiling at 10,000 parts x the 10 MB part size (~97 GB).
     max_upload_bytes: int = 0
 
-    # Worker concurrency settings
-    transcoding_concurrency: int = 2  # Number of concurrent video transcoding jobs
-    email_concurrency: int = 2  # Number of concurrent email sending jobs
     trash_retention_days: int = 30
     # Days an approved asset sits untouched (no edits, comments or cuts) before it
     # moves to the trash; 0 keeps approved assets
@@ -66,19 +62,9 @@ class Settings(BaseSettings):
     # (the all-in-one image keeps all state under /data)
     storage_stats_path: str = "/data"
 
-    # Email settings - supports AWS SES or any SMTP server
-    # If mail_provider is "ses", uses AWS SES with aws_mail_* credentials
-    # If mail_provider is "smtp", uses standard SMTP with smtp_* settings
-    mail_provider: str = "ses"  # "ses" or "smtp"
+    # Optional SMTP settings (leave smtp_host unset to disable outbound email)
     mail_from_address: str = "noreply@example.com"
     mail_from_name: str = "freeframed"
-
-    # AWS SES settings
-    aws_mail_access_key_id: str | None = None
-    aws_mail_secret_access_key: str | None = None
-    aws_mail_region: str = "ap-south-1"
-
-    # SMTP settings (for non-SES providers like SendGrid, Mailgun, self-hosted)
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_user: str | None = None

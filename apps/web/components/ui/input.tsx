@@ -7,11 +7,10 @@ import { cn } from '@/lib/utils'
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string
   error?: string
-  icon?: React.ReactNode
 }
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, label, error, icon, id, type, ...props }, ref) => {
+  ({ className, label, error, id, type, ...props }, ref) => {
     const inputId = id || label?.toLowerCase().replace(/\s+/g, '-')
     const [showPassword, setShowPassword] = React.useState(false)
     const isPassword = type === 'password'
@@ -27,11 +26,6 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           </label>
         )}
         <div className="relative">
-          {icon && (
-            <div className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-text-tertiary">
-              {icon}
-            </div>
-          )}
           <input
             id={inputId}
             ref={ref}
@@ -40,7 +34,6 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
               'flex h-[34px] w-full rounded-md border border-border-strong bg-bg-secondary px-2.5 text-[13px] text-text-primary placeholder:text-text-tertiary',
               'transition-colors duration-100 focus:outline-none focus:border-text-primary/60',
               'disabled:cursor-not-allowed disabled:opacity-45',
-              icon && 'pl-8',
               isPassword && 'pr-8',
               error && 'border-accent focus:border-accent',
               className,

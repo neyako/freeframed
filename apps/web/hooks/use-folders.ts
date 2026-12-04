@@ -25,18 +25,8 @@ export function useFolders(projectId: string) {
     return folder
   }
 
-  async function moveFolder(folderId: string, targetParentId: string | null): Promise<void> {
-    await api.patch(`/folders/${folderId}`, { parent_id: targetParentId })
-    await mutateTree()
-  }
-
   async function deleteFolder(folderId: string): Promise<void> {
     await api.delete(`/folders/${folderId}`)
-    await mutateTree()
-  }
-
-  async function moveAsset(assetId: string, folderId: string | null): Promise<void> {
-    await api.patch(`/assets/${assetId}/move`, { folder_id: folderId })
     await mutateTree()
   }
 
@@ -69,9 +59,7 @@ export function useFolders(projectId: string) {
     mutateTree,
     createFolder,
     renameFolder,
-    moveFolder,
     deleteFolder,
-    moveAsset,
     bulkMove,
     restoreAsset,
     restoreFolder,

@@ -25,8 +25,6 @@ ALLOWED_MIME_TYPES = {
     "video/webm", "video/mpeg", "video/x-ms-wmv",
 }
 
-CHUNK_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
-
 
 def _format_bytes(num_bytes: int) -> str:
     """Human-readable size for error messages, e.g. '10 GB'."""

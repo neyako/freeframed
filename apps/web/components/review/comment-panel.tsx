@@ -19,6 +19,7 @@ import {
   Lock,
   Download,
 } from "lucide-react";
+import { api } from "@/lib/api";
 import { cn, copyToClipboard, formatAgo, isSendEnter } from "@/lib/utils";
 import { formatSpan } from "@/lib/cuts";
 import { Timecode, TimecodeRange } from "@/components/shared/timecode";
@@ -621,7 +622,6 @@ function CommentItem({
                   onClick={async () => {
                     setSaving(true);
                     try {
-                      const { api } = await import('@/lib/api');
                       await api.patch(
                         `/comments/${comment.id}${mutationQuery ? `?${mutationQuery}` : ''}`,
                         { body: editBody.trim() },

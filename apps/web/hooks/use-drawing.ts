@@ -13,7 +13,6 @@ export interface UseDrawingReturn {
   clear: () => void
   undo: () => void
   getJSON: () => Record<string, unknown>
-  loadJSON: (json: Record<string, unknown>) => void
 }
 
 const MAX_HISTORY = 20
@@ -22,10 +21,19 @@ const MAX_HISTORY = 20
 
 let sharedFabric: import('fabric').Canvas | null = null
 let sharedHistory: string[] = []
-let sharedIsLoading = false
+let sharedSuppressHistoryDepth = 0
 let sharedPendingSize: { w: number; h: number } | null = null
 
-// Notify all hook consumers when canvas becomes ready
+function withoutHistory(fn: () => void) {
+  sharedSuppressHistoryDepth++
+  try {
+    fn()
+  } finally {
+    sharedSuppressHistoryDepth = Math.max(0, sharedSuppressHistoryDepth - 1)
+  }
+}
+
+// Notify all hook consumers when canvas becomes ready or changes
 let readyListeners: Array<() => void> = []
 function onCanvasReady(cb: () => void) {
   readyListeners.push(cb)
@@ -35,19 +43,46 @@ function notifyCanvasReady() {
   readyListeners.forEach((cb) => cb())
 }
 
+type ChangeListener = (data: Record<string, unknown> | null) => void
+let changeListeners: ChangeListener[] = []
+export function subscribeDrawingChanges(cb: ChangeListener): () => void {
+  changeListeners.push(cb)
+  return () => { changeListeners = changeListeners.filter((l) => l !== cb) }
+}
+function snapshotCanvas(): Record<string, unknown> | null {
+  if (!sharedFabric) return null
+  const json = sharedFabric.toJSON() as Record<string, unknown>
+  json._canvasWidth = sharedFabric.width
+  json._canvasHeight = sharedFabric.height
+  const objects = (json as { objects?: unknown[] }).objects
+  return Array.isArray(objects) && objects.length > 0 ? json : null
+}
+function notifyCanvasChange() {
+  const snapshot = snapshotCanvas()
+  changeListeners.forEach((cb) => cb(snapshot))
+}
+function saveHistory() {
+  if (sharedSuppressHistoryDepth > 0 || !sharedFabric) return
+  const json = JSON.stringify(sharedFabric.toJSON())
+  if (sharedHistory[sharedHistory.length - 1] !== json) {
+    if (sharedHistory.length >= MAX_HISTORY) sharedHistory.shift()
+    sharedHistory.push(json)
+  }
+  notifyCanvasChange()
+}
+
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useDrawing(): UseDrawingReturn {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [canvasReady, setCanvasReady] = useState(!!sharedFabric)
+  const [canvasVersion, setCanvasVersion] = useState(0)
 
   const { drawingTool, drawingColor, brushSize, isDrawingMode } = useReviewStore()
 
-  // Listen for canvas ready notifications (for consumers without the canvas element)
+  // Listen for canvas (re-)initialization notifications (including late-mounted or replaced canvases)
   useEffect(() => {
-    if (sharedFabric) { setCanvasReady(true); return }
-    return onCanvasReady(() => setCanvasReady(true))
-  }, [isDrawingMode])
+    return onCanvasReady(() => setCanvasVersion((v) => v + 1))
+  }, [])
 
   // ─── Bootstrap Fabric.js ────────────────────────────────────────────────────
   // Re-runs when isDrawingMode toggles so late-mounted canvas elements get initialized.
@@ -57,7 +92,7 @@ export function useDrawing(): UseDrawingReturn {
     if (!el) return
 
     // If Fabric is already attached to THIS element, skip re-init
-    if (sharedFabric && (sharedFabric as any).lowerCanvasEl === el) return
+    if (sharedFabric && sharedFabric.lowerCanvasEl === el) return
 
     let disposed = false
 
@@ -107,15 +142,6 @@ export function useDrawing(): UseDrawingReturn {
 
       sharedHistory = [JSON.stringify(canvas.toJSON())]
 
-      const saveHistory = () => {
-        if (sharedIsLoading || !sharedFabric) return
-        const json = JSON.stringify(sharedFabric.toJSON())
-        if (sharedHistory[sharedHistory.length - 1] !== json) {
-          if (sharedHistory.length >= MAX_HISTORY) sharedHistory.shift()
-          sharedHistory.push(json)
-        }
-      }
-
       canvas.on('object:added', saveHistory)
       canvas.on('object:modified', saveHistory)
       canvas.on('object:removed', saveHistory)
@@ -132,7 +158,9 @@ export function useDrawing(): UseDrawingReturn {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const canvas = sharedFabric
-    if (!canvas) return
+    const el = canvasRef.current
+    // Only the canvas-owning hook instance mutates Fabric tool state
+    if (!canvas || !el || canvas.lowerCanvasEl !== el) return
 
     if (!isDrawingMode) {
       canvas.isDrawingMode = false
@@ -159,7 +187,7 @@ export function useDrawing(): UseDrawingReturn {
     }
 
     applyTool()
-  }, [drawingTool, drawingColor, brushSize, isDrawingMode, canvasReady])
+  }, [drawingTool, drawingColor, brushSize, isDrawingMode, canvasVersion])
 
   // ─── Shape drawing (rectangle, arrow, line) ─────────────────────────────────
   useEffect(() => {
@@ -168,7 +196,10 @@ export function useDrawing(): UseDrawingReturn {
     if (drawingTool !== 'rectangle' && drawingTool !== 'arrow' && drawingTool !== 'line') return
 
     const canvas = sharedFabric
-    if (!canvas) return
+    const el = canvasRef.current
+    // Only the canvas-owning hook instance binds shape gesture handlers; non-canvas
+    // consumers (e.g. CommentInput calling useDrawing for undo/clear) must not duplicate them.
+    if (!canvas || !el || canvas.lowerCanvasEl !== el) return
 
     let startX = 0
     let startY = 0
@@ -198,7 +229,7 @@ export function useDrawing(): UseDrawingReturn {
           hasControls: false,
           hasBorders: false,
         })
-        canvas.add(rect)
+        withoutHistory(() => canvas.add(rect))
         activeShape = rect
       }
 
@@ -211,7 +242,7 @@ export function useDrawing(): UseDrawingReturn {
           hasControls: false,
           hasBorders: false,
         })
-        canvas.add(line)
+        withoutHistory(() => canvas.add(line))
         activeShape = line
       }
     }
@@ -238,38 +269,50 @@ export function useDrawing(): UseDrawingReturn {
     }
 
     const handleMouseUp = async () => {
-      // Add arrowhead for arrow tool
-      if (drawingTool === 'arrow' && activeShape) {
+      if (drawing && activeShape) {
         const mod = await import('fabric')
-        if (activeShape instanceof mod.Line) {
+        if (drawingTool === 'rectangle' && activeShape instanceof mod.Rect) {
+          if ((activeShape.width ?? 0) === 0 && (activeShape.height ?? 0) === 0) {
+            withoutHistory(() => canvas.remove(activeShape!))
+            canvas.renderAll()
+          } else {
+            saveHistory()
+          }
+        } else if ((drawingTool === 'arrow' || drawingTool === 'line') && activeShape instanceof mod.Line) {
           const x1 = activeShape.x1 ?? 0
           const y1 = activeShape.y1 ?? 0
           const x2 = activeShape.x2 ?? 0
           const y2 = activeShape.y2 ?? 0
-          const angle = Math.atan2(y2 - y1, x2 - x1)
-          const headLen = 12
-
-          const head = new mod.Polygon(
-            [
-              { x: x2, y: y2 },
+          if (x1 === x2 && y1 === y2) {
+            withoutHistory(() => canvas.remove(activeShape!))
+            canvas.renderAll()
+          } else if (drawingTool === 'arrow') {
+            const angle = Math.atan2(y2 - y1, x2 - x1)
+            const headLen = 12
+            const head = new mod.Polygon(
+              [
+                { x: x2, y: y2 },
+                {
+                  x: x2 - headLen * Math.cos(angle - Math.PI / 6),
+                  y: y2 - headLen * Math.sin(angle - Math.PI / 6),
+                },
+                {
+                  x: x2 - headLen * Math.cos(angle + Math.PI / 6),
+                  y: y2 - headLen * Math.sin(angle + Math.PI / 6),
+                },
+              ],
               {
-                x: x2 - headLen * Math.cos(angle - Math.PI / 6),
-                y: y2 - headLen * Math.sin(angle - Math.PI / 6),
+                fill: drawingColor,
+                selectable: false,
+                evented: false,
+                hasControls: false,
+                hasBorders: false,
               },
-              {
-                x: x2 - headLen * Math.cos(angle + Math.PI / 6),
-                y: y2 - headLen * Math.sin(angle + Math.PI / 6),
-              },
-            ],
-            {
-              fill: drawingColor,
-              selectable: false,
-              evented: false,
-              hasControls: false,
-              hasBorders: false,
-            },
-          )
-          canvas.add(head)
+            )
+            canvas.add(head)
+          } else {
+            saveHistory()
+          }
         }
       }
 
@@ -286,7 +329,7 @@ export function useDrawing(): UseDrawingReturn {
       disposeMove()
       disposeUp()
     }
-  }, [isDrawingMode, drawingTool, drawingColor, canvasReady])
+  }, [isDrawingMode, drawingTool, drawingColor, canvasVersion])
 
   // ─── Methods ─────────────────────────────────────────────────────────────────
 
@@ -303,6 +346,7 @@ export function useDrawing(): UseDrawingReturn {
     if (!sharedFabric) return
     sharedFabric.clear()
     sharedHistory = [JSON.stringify(sharedFabric.toJSON())]
+    notifyCanvasChange()
   }, [])
 
   const undo = useCallback(() => {
@@ -310,11 +354,16 @@ export function useDrawing(): UseDrawingReturn {
     if (sharedHistory.length <= 1) return
     sharedHistory.pop()
     const previous = sharedHistory[sharedHistory.length - 1]
-    sharedIsLoading = true
-    sharedFabric.loadFromJSON(JSON.parse(previous) as Record<string, unknown>).then(() => {
-      sharedFabric?.renderAll()
-      sharedIsLoading = false
-    })
+    sharedSuppressHistoryDepth++
+    sharedFabric
+      .loadFromJSON(JSON.parse(previous) as Record<string, unknown>)
+      .then(() => {
+        sharedFabric?.renderAll()
+      })
+      .finally(() => {
+        sharedSuppressHistoryDepth = Math.max(0, sharedSuppressHistoryDepth - 1)
+        notifyCanvasChange()
+      })
   }, [])
 
   const getJSON = useCallback((): Record<string, unknown> => {
@@ -327,14 +376,5 @@ export function useDrawing(): UseDrawingReturn {
     return json
   }, [])
 
-  const loadJSON = useCallback((json: Record<string, unknown>) => {
-    if (!sharedFabric) return
-    sharedIsLoading = true
-    sharedFabric.loadFromJSON(json).then(() => {
-      sharedFabric?.renderAll()
-      sharedIsLoading = false
-    })
-  }, [])
-
-  return { canvasRef, resize, clear, undo, getJSON, loadJSON }
+  return { canvasRef, resize, clear, undo, getJSON }
 }

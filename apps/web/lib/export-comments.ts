@@ -29,9 +29,7 @@ export async function exportComments(opts: {
   if (opts.fps) params.set('fps', String(opts.fps))
   if (opts.includeResolved === false) params.set('include_resolved', 'false')
 
-  // Auth is httpOnly-cookie based in this fork (getAccessToken() is a no-op stub
-  // that always returns null), so credentials:'include' is what authenticates —
-  // an Authorization header here would only ever send "Bearer null".
+  // Auth is httpOnly-cookie based, so credentials:'include' authenticates.
   const endpoint = `${API_URL}/assets/${opts.assetId}/comments/export?${params}`
   const execute = () => fetch(endpoint, { credentials: 'include' })
 

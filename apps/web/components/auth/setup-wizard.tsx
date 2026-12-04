@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { api, ApiError } from '@/lib/api'
-import { setTokens } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -81,16 +80,12 @@ export function SetupWizard() {
     setLoading(true)
     setErrors({})
     try {
-      const res = await api.post<{ access_token: string; refresh_token: string }>(
-        '/setup/create-superadmin',
-        {
-          email: form.email,
-          name: form.name,
-          password: form.password,
-          setup_token: form.setupToken || null,
-        }
-      )
-      setTokens(res.access_token, res.refresh_token)
+      await api.post('/setup/create-superadmin', {
+        email: form.email,
+        name: form.name,
+        password: form.password,
+        setup_token: form.setupToken || null,
+      })
       setSuccess(true)
       setTimeout(() => {
         router.replace('/')

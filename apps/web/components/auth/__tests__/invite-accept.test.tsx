@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   replace: vi.fn(),
-  setTokens: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({
@@ -37,10 +36,6 @@ vi.mock('@/lib/api', () => {
     ApiError: MockApiError,
   }
 })
-
-vi.mock('@/lib/auth', () => ({
-  setTokens: mocks.setTokens,
-}))
 
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: {

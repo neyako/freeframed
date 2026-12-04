@@ -7,7 +7,7 @@ export interface ShareStreamInfo {
   readonly duration_seconds?: number | null
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
 function parseShareStreamInfo(value: unknown): ShareStreamInfo {
   if (typeof value !== 'object' || value === null || !('url' in value) || typeof value.url !== 'string') {
@@ -52,4 +52,100 @@ export function resolveStreamUrl(url: string): string {
   // would otherwise produce "/api/api/..."
   if (url.startsWith(`${API_URL}/`)) return url
   return `${API_URL}${url}`
+}
+
+export function triggerDownload(url: string): void {
+  // Let the server's Content-Disposition filename win — don't set `a.download`,
+  // since it would strip the extension the backend appended.
+  const a = document.createElement('a')
+  a.href = url
+  a.rel = 'noopener noreferrer'
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  setTimeout(() => a.remove(), 1000)
+}
+
+export interface RateLimitRetryOptions {
+  readonly maxRetries?: number
+  readonly sleep?: (ms: number) => Promise<void>
+}
+
+const DEFAULT_RETRY_AFTER_MS = 2_000
+const MIN_RETRY_AFTER_MS = 1_000
+const MAX_RETRY_AFTER_MS = 65_000
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+  fallbackMs = DEFAULT_RETRY_AFTER_MS,
+): number {
+  if (!headerValue) return fallbackMs
+  const trimmed = headerValue.trim()
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed)
+    if (Number.isFinite(seconds)) {
+      return Math.min(MAX_RETRY_AFTER_MS, Math.max(MIN_RETRY_AFTER_MS, Math.ceil(seconds * 1000)))
+    }
+  }
+  const dateMs = Date.parse(trimmed)
+  if (!Number.isNaN(dateMs)) {
+    const delta = dateMs - Date.now()
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(MIN_RETRY_AFTER_MS, delta))
+  }
+  return fallbackMs
+}
+
+export async function fetchWithRateLimitRetry(
+  input: string,
+  init?: RequestInit,
+  opts: RateLimitRetryOptions = {},
+): Promise<Response> {
+  const maxRetries = opts.maxRetries ?? 5
+  const sleep = opts.sleep ?? defaultSleep
+
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(input, init)
+    if (response.status !== 429 || attempt >= maxRetries) {
+      return response
+    }
+    const retryAfter = response.headers?.get?.('Retry-After') ?? null
+    await sleep(parseRetryAfterMs(retryAfter))
+  }
+}
+
+export async function fetchDownloadUrl(
+  token: string,
+  assetId: string,
+  shareSession?: string | null,
+  versionId?: string,
+  retryOpts?: RateLimitRetryOptions,
+): Promise<string | null> {
+  const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
+  const vp = versionId ? `&version_id=${versionId}` : ''
+  try {
+    const response = await fetchWithRateLimitRetry(
+      `${API_URL}/share/${token}/stream/${assetId}?download=true${vp}${sp}`,
+      { credentials: 'include' },
+      retryOpts,
+    )
+    if (!response.ok) return null
+    const data = await response.json()
+    return data?.url ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function handleDownload(
+  token: string,
+  assetId: string,
+  shareSession?: string | null,
+  versionId?: string,
+): Promise<void> {
+  const url = await fetchDownloadUrl(token, assetId, shareSession, versionId)
+  if (url) triggerDownload(url)
 }

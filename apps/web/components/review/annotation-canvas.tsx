@@ -1,8 +1,8 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
-import { useDrawing } from '@/hooks/use-drawing'
+import { subscribeDrawingChanges, useDrawing } from '@/hooks/use-drawing'
 import { useReviewStore } from '@/stores/review-store'
 
 interface AnnotationCanvasProps {
@@ -13,21 +13,14 @@ interface AnnotationCanvasProps {
 
 /**
  * Transparent overlay canvas for drawing annotations on the media viewer.
- * The toolbar is rendered separately in the comment input (Frame.io style).
+ * The toolbar is rendered separately in the comment input.
  */
 export function AnnotationCanvas({ onSave, className }: AnnotationCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const { isDrawingMode, setPendingAnnotation } = useReviewStore()
-  const { canvasRef, resize, getJSON } = useDrawing()
+  const { canvasRef, resize } = useDrawing()
   const onSaveRef = useRef(onSave)
   onSaveRef.current = onSave
-
-  const saveAnnotation = useCallback((data: Record<string, unknown> | null) => {
-    // The empty canvas is polled every 500ms; don't re-notify store subscribers
-    if (data === null && useReviewStore.getState().pendingAnnotation === null) return
-    onSaveRef.current?.(data)
-    setPendingAnnotation(data)
-  }, [setPendingAnnotation])
 
   // Keep Fabric canvas dimensions synced with the container
   useEffect(() => {
@@ -35,8 +28,7 @@ export function AnnotationCanvas({ onSave, className }: AnnotationCanvasProps) {
     if (!container) return
 
     const sync = () => {
-      // Use offsetWidth/offsetHeight to get layout dimensions BEFORE CSS transforms
-      // (getBoundingClientRect includes zoom transforms from TransformComponent)
+      // offsetWidth/offsetHeight give layout dimensions before CSS zoom transforms
       const w = container.offsetWidth || Math.floor(container.getBoundingClientRect().width)
       const h = container.offsetHeight || Math.floor(container.getBoundingClientRect().height)
       resize(w, h)
@@ -53,49 +45,14 @@ export function AnnotationCanvas({ onSave, className }: AnnotationCanvasProps) {
     }
   }, [resize])
 
-  // Push canvas state to parent on every drawing change
+  // Push canvas state to parent whenever strokes are added, edited, undone, or cleared
   useEffect(() => {
-    if (typeof window === 'undefined' || !isDrawingMode) return
-
-    let checkInterval: ReturnType<typeof setInterval> | null = null
-
-    // Poll for fabric canvas availability then attach listeners
-    const interval = setInterval(() => {
-      try {
-        const json = getJSON()
-        const objects = (json as any)?.objects
-        if (!objects) return // canvas not ready yet
-
-        clearInterval(interval)
-
-        // Re-export JSON on every change
-        checkInterval = setInterval(() => {
-          const data = getJSON()
-          const objs = (data as any)?.objects
-          if (Array.isArray(objs)) saveAnnotation(objs.length > 0 ? data : null)
-        }, 500)
-      } catch {
-        // canvas not ready
-      }
-    }, 200)
-
-    return () => {
-      clearInterval(interval)
-      if (checkInterval) clearInterval(checkInterval)
-    }
-  }, [isDrawingMode, getJSON, saveAnnotation])
-
-  // When exiting drawing mode, capture final state
-  const prevDrawingMode = useRef(isDrawingMode)
-  useEffect(() => {
-    if (prevDrawingMode.current && !isDrawingMode) {
-      // Just exited drawing mode — save final canvas state
-      const json = getJSON()
-      const objects = (json as any)?.objects
-      if (Array.isArray(objects)) saveAnnotation(objects.length > 0 ? json : null)
-    }
-    prevDrawingMode.current = isDrawingMode
-  }, [isDrawingMode, getJSON, saveAnnotation])
+    if (!isDrawingMode) return
+    return subscribeDrawingChanges((data) => {
+      onSaveRef.current?.(data)
+      setPendingAnnotation(data)
+    })
+  }, [isDrawingMode, setPendingAnnotation])
 
   if (!isDrawingMode) return null
 

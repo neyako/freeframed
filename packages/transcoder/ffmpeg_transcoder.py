@@ -204,13 +204,11 @@ class FFmpegTranscoder:
         self,
         s3_client,
         bucket: str,
-        s3_endpoint: str = None,
         hwaccel: str = "auto",
         vaapi_device: str = "/dev/dri/renderD128",
     ):
         self.s3 = s3_client
         self.bucket = bucket
-        self.s3_endpoint = s3_endpoint
         self.hwaccel = hwaccel
         self.vaapi_device = vaapi_device
     
@@ -246,7 +244,7 @@ class FFmpegTranscoder:
         with ThreadPoolExecutor(max_workers=min(_UPLOAD_THREADS, len(files))) as pool:
             return list(pool.map(upload, files))
 
-    async def transcode(
+    def transcode(
         self,
         job: TranscodeJob,
         progress_callback: Callable[[float], None] | None = None,
@@ -293,7 +291,7 @@ class FFmpegTranscoder:
                 )
             duration = meta.duration_seconds if meta else 0.0
 
-            # 3. Build the quality ladder from the source's display size
+            # 2. Build the quality ladder from the source's display size
             quality_map = plan_renditions(
                 job.qualities,
                 meta.width if meta else 0,
@@ -354,10 +352,10 @@ class FFmpegTranscoder:
                 else:
                     break
 
-            # 4. Upload HLS files to S3
+            # 3. Upload HLS files to S3
             self._upload_directory(hls_dir, job.output_s3_prefix)
 
-            # 5. Thumbnail: best effort — the HLS output is already uploaded, so
+            # 4. Thumbnail: best effort — the HLS output is already uploaded, so
             # a thumbnail failure must not fail the transcode. Seek past frame 0,
             # which is often black.
             thumb_path = work_dir / "thumbnail.jpg"
@@ -366,7 +364,7 @@ class FFmpegTranscoder:
                 "-map", "0:V:0", "-vf", THUMBNAIL_VF,
                 "-q:v", "2", "-frames:v", "1", str(thumb_path),
             ]
-            thumbnail_keys: list[str] = []
+            thumbnail_key: str | None = None
             try:
                 subprocess.run(thumb_cmd, capture_output=True, timeout=300)
             except subprocess.SubprocessError as error:
@@ -377,12 +375,11 @@ class FFmpegTranscoder:
                     str(thumb_path), self.bucket, thumbnail_key,
                     ExtraArgs={"ContentType": "image/jpeg", "CacheControl": "max-age=86400"},
                 )
-                thumbnail_keys.append(thumbnail_key)
 
             return TranscodeResult(
                 success=True,
                 hls_prefix=job.output_s3_prefix,
-                thumbnail_keys=thumbnail_keys,
+                thumbnail_key=thumbnail_key,
                 duration_seconds=(meta.duration_seconds or None) if meta else None,
                 width=(meta.width or None) if meta else None,
                 height=(meta.height or None) if meta else None,
@@ -454,6 +451,5 @@ class FFmpegTranscoder:
         MAP = {
             ".m3u8": ("application/vnd.apple.mpegurl", "no-cache"),
             ".ts": ("video/mp2t", "max-age=31536000"),
-            ".jpg": ("image/jpeg", "max-age=86400"),
         }
         return MAP.get(ext, ("application/octet-stream", "no-cache"))

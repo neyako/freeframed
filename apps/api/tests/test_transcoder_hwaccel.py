@@ -6,7 +6,6 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-import anyio
 import pytest
 
 from packages.transcoder import hwaccel
@@ -175,14 +174,13 @@ class TestRuntimeFallback:
         )
         transcoder = ffmpeg_transcoder.FFmpegTranscoder(s3, "freeframe-test")
         job = TranscodeJob(
-            media_id="asset-1",
             version_id="version-1",
             input_s3_key="raw/input.mp4",
             output_s3_prefix="processed/asset-1/version-1",
         )
 
         with caplog.at_level(logging.INFO, logger=ffmpeg_transcoder.__name__):
-            result = anyio.run(transcoder.transcode, job)
+            result = transcoder.transcode(job)
 
         assert result.success is True
         assert build_modes == expected_build_modes
@@ -223,18 +221,16 @@ class TestTaskSettingsWiring:
                 self,
                 s3_client: SimpleNamespace,
                 bucket: str,
-                s3_endpoint: str | None = None,
                 *,
                 hwaccel: str,
                 vaapi_device: str,
             ) -> None:
                 captured["s3_client"] = s3_client
                 captured["bucket"] = bucket
-                captured["s3_endpoint"] = s3_endpoint
                 captured["hwaccel"] = hwaccel
                 captured["vaapi_device"] = vaapi_device
 
-            async def transcode(
+            def transcode(
                 self,
                 job: TranscodeJob,
                 progress_callback=None,
@@ -244,7 +240,7 @@ class TestTaskSettingsWiring:
                 return TranscodeResult(
                     success=True,
                     hls_prefix="processed/asset-1/version-1",
-                    thumbnail_keys=["processed/asset-1/version-1/thumbnail.jpg"],
+                    thumbnail_key="processed/asset-1/version-1/thumbnail.jpg",
                 )
 
         class FakeDb:
@@ -255,7 +251,6 @@ class TestTaskSettingsWiring:
 
         monkeypatch.setattr(ffmpeg_transcoder, "FFmpegTranscoder", RecordingTranscoder)
         monkeypatch.setattr(transcode_tasks.settings, "s3_bucket", "freeframe-test")
-        monkeypatch.setattr(transcode_tasks.settings, "s3_endpoint", "http://minio:9000")
         monkeypatch.setattr(transcode_tasks.settings, "transcode_hwaccel", "vaapi")
         monkeypatch.setattr(
             transcode_tasks.settings,
@@ -278,7 +273,6 @@ class TestTaskSettingsWiring:
 
         assert captured["s3_client"] is s3
         assert captured["bucket"] == "freeframe-test"
-        assert captured["s3_endpoint"] == "http://minio:9000"
         assert captured["hwaccel"] == "vaapi"
         assert captured["vaapi_device"] == "/dev/dri/renderD129"
         assert captured["job"].input_s3_key == "raw/input.mp4"

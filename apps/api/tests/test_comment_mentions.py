@@ -30,7 +30,7 @@ def test_mention_skips_people_without_access_and_deactivated_accounts(mock_db):
         patch("apps.api.services.auth_service.get_user_by_email", side_effect=lambda db, email: users[email]),
         patch.object(comments, "can_access_asset", side_effect=lambda db, asset, user: user is not outsider),
         patch.object(comments, "get_workspace_name", return_value="ws"),
-        patch.object(comments, "send_task_safe") as send,
+        patch.object(comments, "send_mention_email") as send,
     ):
         comments._send_mention_emails(mock_db, comment, asset, body, "Author")
 

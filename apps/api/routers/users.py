@@ -8,10 +8,9 @@ from datetime import datetime, timezone, timedelta
 from ..database import get_db
 from ..schemas.auth import AdminUserResponse, UserResponse, InviteRequest, UpdateProfileRequest
 from ..models.user import User, UserStatus
-from ..middleware.auth import get_current_user
+from ..middleware.auth import get_current_user, require_admin
 from ..services import s3_service
-from ..tasks.email_tasks import send_invite_email
-from ..tasks.celery_app import send_task_safe
+from ..services.email_service import send_invite_email
 from ..config import settings
 from ..services.workspace_service import get_workspace_name
 from ..services.auth_service import get_email_owner, revoke_user_refresh_tokens
@@ -51,12 +50,6 @@ def search_users(
     return users
 
 
-def require_admin(current_user: User = Depends(get_current_user)) -> User:
-    if not current_user.is_superadmin:
-        raise HTTPException(status_code=403, detail="Admin access required")
-    return current_user
-
-
 # ── Avatar upload ─────────────────────────────────────────────────────────
 
 AVATAR_CONTENT_TYPES = {
@@ -85,17 +78,7 @@ def create_avatar_upload_url(
     if not ext:
         raise HTTPException(status_code=422, detail="Avatar must be a PNG, JPEG, or WebP image")
     key = f"avatars/{current_user.id}/{uuid.uuid4()}.{ext}"
-    # Presign with the public endpoint so the browser can reach it (same as
-    # thumbnails — in the all-in-one image that's the app origin itself).
-    upload_url = s3_service._get_presign_client().generate_presigned_url(
-        "put_object",
-        Params={
-            "Bucket": settings.s3_bucket,
-            "Key": key,
-            "ContentType": body.content_type.lower(),
-        },
-        ExpiresIn=3600,
-    )
+    upload_url = s3_service.generate_presigned_put_url(key, body.content_type.lower())
     return {"upload_url": upload_url, "key": key}
 
 
@@ -165,10 +148,9 @@ def invite_user(body: InviteRequest, db: Session = Depends(get_db), current_user
     db.commit()
     db.refresh(user)
     
-    # Send invite email
+    # Send invite email (no-op if SMTP is unconfigured)
     invite_url = f"{settings.frontend_url}/invite/{invite_token}"
-    send_task_safe(
-        send_invite_email,
+    send_invite_email(
         user.email,
         current_user.name or "Admin",
         workspace_name,

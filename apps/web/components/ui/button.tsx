@@ -5,7 +5,7 @@ import { Slot } from '@radix-ui/react-slot'
 import { cva } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
-type ButtonVariant = 'primary' | 'solid' | 'secondary' | 'ghost' | 'destructive'
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive'
 type ButtonSize = 'sm' | 'md' | 'lg'
 
 const buttonVariants = cva(
@@ -15,7 +15,6 @@ const buttonVariants = cva(
       variant: {
         // White on black: the one main action per view
         primary: 'bg-text-primary text-bg-primary hover:bg-text-primary/85',
-        solid: 'bg-text-primary text-bg-primary hover:bg-text-primary/85',
         secondary: 'bg-bg-secondary text-text-primary border-border-strong hover:bg-bg-hover',
         ghost: 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
         destructive: 'bg-accent text-white hover:bg-accent-hover',

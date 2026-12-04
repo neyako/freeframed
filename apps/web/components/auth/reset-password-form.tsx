@@ -4,11 +4,9 @@ import { useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { api, ApiError } from '@/lib/api'
-import { setTokens } from '@/lib/auth'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { AuthTokens } from '@/types'
 
 interface ResetPasswordFormProps {
   token: string
@@ -49,11 +47,10 @@ export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
     setSubmitting(true)
     setErrors({})
     try {
-      const res = await api.post<AuthTokens>('/auth/reset-password', {
+      await api.post('/auth/reset-password', {
         token,
         password,
       })
-      setTokens(res.access_token, res.refresh_token)
       await useAuthStore.getState().fetchUser()
       router.replace('/projects')
     } catch (err) {

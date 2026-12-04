@@ -32,7 +32,7 @@ const mocks = vi.hoisted(() => {
     flattenFolders: false,
     showFileSize: true,
     showUploader: true,
-    sortKey: 'custom',
+    sortKey: 'date',
     sortDirection: 'asc',
   }
 
@@ -72,7 +72,7 @@ function resetViewState() {
     flattenFolders: false,
     showFileSize: true,
     showUploader: true,
-    sortKey: 'custom',
+    sortKey: 'date',
     sortDirection: 'asc',
   } satisfies ViewStoreState)
 }

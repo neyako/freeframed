@@ -34,7 +34,7 @@ def process_image(s3_client, bucket: str, input_s3_key: str, output_prefix: str)
         webp_path = os.path.join(work_dir, "processed.webp")
         subprocess.run(
             ["ffmpeg", "-y", "-i", tmp_input, "-c:v", "libwebp", "-quality", "85", webp_path],
-            check=True, capture_output=True,
+            check=True, capture_output=True, timeout=120,
         )
         webp_key = f"{output_prefix}/processed.webp"
         s3_client.upload_file(webp_path, bucket, webp_key, ExtraArgs={"ContentType": "image/webp", "CacheControl": "max-age=86400"})
@@ -44,7 +44,7 @@ def process_image(s3_client, bucket: str, input_s3_key: str, output_prefix: str)
         thumb_path = os.path.join(work_dir, "thumbnail.jpg")
         subprocess.run(
             ["ffmpeg", "-y", "-i", tmp_input, "-vf", "scale='min(400,iw)':'min(400,ih)':force_original_aspect_ratio=decrease", thumb_path],
-            check=True, capture_output=True,
+            check=True, capture_output=True, timeout=120,
         )
         thumb_key = f"{output_prefix}/thumbnail.jpg"
         s3_client.upload_file(thumb_path, bucket, thumb_key, ExtraArgs={"ContentType": "image/jpeg", "CacheControl": "max-age=86400"})
@@ -86,7 +86,7 @@ def process_audio(s3_client, bucket: str, input_s3_key: str, output_prefix: str)
                 "-codec:a", "libmp3lame", "-qscale:a", "2",
                 mp3_path,
             ],
-            check=True, capture_output=True,
+            check=True, capture_output=True, timeout=600,
         )
         mp3_key = f"{output_prefix}/processed.mp3"
         s3_client.upload_file(mp3_path, bucket, mp3_key, ExtraArgs={"ContentType": "audio/mpeg", "CacheControl": "max-age=86400"})

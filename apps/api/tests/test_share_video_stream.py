@@ -40,7 +40,6 @@ def test_validate_share_link_video_returns_master_m3u8(
     link.allow_download = False
     link.show_versions = False
     link.show_watermark = False
-    link.appearance = None
     link.created_by = uuid.uuid4()
     mock_validate.return_value = link
 
@@ -113,7 +112,6 @@ def test_validate_share_link_image_does_not_append_master_m3u8(
     link.allow_download = False
     link.show_versions = False
     link.show_watermark = False
-    link.appearance = None
     link.created_by = uuid.uuid4()
     mock_validate.return_value = link
 
@@ -199,3 +197,12 @@ def test_share_stream_endpoint_video_returns_hls_proxy_url(
     payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     assert payload["sub"] == "hls"
     assert payload["pfx"] == "processed/proj/version-stream"
+
+
+def test_folder_share_assets_rejects_out_of_range_pagination(client):
+    assert client.get("/share/some-token/assets?per_page=501").status_code == 422
+    assert client.get("/share/some-token/assets?per_page=0").status_code == 422
+    assert client.get("/share/some-token/assets?page=0").status_code == 422
+    assert client.get("/share/some-token/assets?subfolder_per_page=501").status_code == 422
+    assert client.get("/share/some-token/assets?subfolder_per_page=0").status_code == 422
+    assert client.get("/share/some-token/assets?subfolder_page=0").status_code == 422

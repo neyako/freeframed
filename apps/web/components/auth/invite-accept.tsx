@@ -3,11 +3,9 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { api, ApiError } from '@/lib/api'
-import { setTokens } from '@/lib/auth'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { AuthTokens } from '@/types'
 
 interface InviteDetails {
   readonly email: string
@@ -79,12 +77,11 @@ export function InviteAccept({ token }: InviteAcceptProps) {
     setSubmitting(true)
     setErrors({})
     try {
-      const res = await api.post<AuthTokens>('/auth/accept-invite', {
+      await api.post('/auth/accept-invite', {
         token,
         name,
         password,
       })
-      setTokens(res.access_token, res.refresh_token)
       await useAuthStore.getState().fetchUser()
       router.replace('/')
     } catch (err) {

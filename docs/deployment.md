@@ -25,7 +25,7 @@ The all-in-one image bundles:
 - PostgreSQL on `127.0.0.1:5432`
 - Redis on `127.0.0.1:6379`
 - MinIO on `127.0.0.1:9000`
-- Celery workers for transcoding, email, and beat
+- Celery worker and beat for transcoding and scheduled cleanup
 
 The default compose file publishes host port `8080` to container port `80` and
 mounts `./data:/data`.
@@ -74,7 +74,6 @@ Common overrides from the all-in-one Dockerfile and compose file:
 | `TRANSCODE_HWACCEL` | `auto` | Hardware acceleration selection |
 | `API_WORKERS` | `4` | Gunicorn worker processes |
 | `TRANSCODING_CONCURRENCY` | `2` | Transcoding worker slots |
-| `EMAIL_CONCURRENCY` | `2` | Email worker slots |
 | `MAX_UPLOAD_BYTES` | `0` (no cap) | Largest single upload, in bytes |
 | `MINIO_ADDRESS` | `127.0.0.1:9000` | MinIO bind address inside the container |
 | `S3_PUBLIC_ENDPOINT` | `FRONTEND_URL` (same origin) | Browser-facing object-storage endpoint; set only for external S3 |
@@ -162,14 +161,16 @@ The one invariant: `FRONTEND_URL` must equal the origin users type into their
 browser, exactly — scheme, host, and port. Auth cookies, CORS, and media URLs
 all derive from it.
 
-To use external S3-compatible storage instead of the bundled MinIO, set
-`S3_PUBLIC_ENDPOINT` to the browser-reachable origin of that service:
+To use external S3-compatible storage (R2, Backblaze B2, MinIO, etc.) instead
+of the bundled MinIO, keep `S3_STORAGE='minio'` and point `S3_ENDPOINT` and
+`S3_PUBLIC_ENDPOINT` at that service (use `S3_STORAGE='s3'` only for AWS S3,
+which ignores `S3_ENDPOINT`):
 
 ```bash
 docker run -d --name freeframe \
   -p 80:80 \
   -e FRONTEND_URL='https://review.example.com' \
-  -e S3_STORAGE='s3' \
+  -e S3_STORAGE='minio' \
   -e S3_ENDPOINT='https://s3.example.com' \
   -e S3_PUBLIC_ENDPOINT='https://s3.example.com' \
   -e S3_ACCESS_KEY='replace-with-a-random-access-key' \
@@ -179,6 +180,15 @@ docker run -d --name freeframe \
 ```
 
 With external S3, the bucket must allow CORS from the `FRONTEND_URL` origin.
+
+### Optional Email (SMTP)
+
+Email is optional and disabled by default when `SMTP_HOST` is unset. To enable
+invite, password-reset, mention, and approval emails, configure `SMTP_HOST`,
+`SMTP_PORT` (default `587`), `SMTP_USE_TLS` (`true` for STARTTLS, `false` for
+SMTPS), `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM_ADDRESS`, and `MAIL_FROM_NAME`.
+Emails are sent asynchronously on a small in-process thread pool with bounded
+retries on transient connection errors (no separate email worker or AWS SES).
 
 ### Data and Backups
 
@@ -202,8 +212,8 @@ docker compose -f docker-compose.aio.yml pull
 docker compose -f docker-compose.aio.yml up -d
 ```
 
-Migrations run on API startup. Back up `/data` before updating and check the
-changelog for breaking changes.
+Migrations run automatically on container start via `init-app.sh`. Back up
+`/data` before updating.
 
 ### Health and Logs
 

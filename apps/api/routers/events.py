@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Query, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 import uuid
@@ -38,7 +38,6 @@ def _may_still_listen(project_id: uuid.UUID, user_id: uuid.UUID) -> bool:
 @router.get("/{project_id}")
 async def stream_events(
     project_id: uuid.UUID,
-    request: Request,
     db: Session = Depends(get_db),
     token: Optional[str] = Query(None),
     current_user: Optional[User] = Depends(get_optional_user),

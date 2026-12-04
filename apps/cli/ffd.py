@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ffd" / "config.json"
+CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "ffd" / "config.json"
 CHUNK_BYTES = 10 * 1024 * 1024  # matches the web uploader
 EXIT_TIMEOUT = 3  # `wait` gave up; nothing decided yet, run it again
 EXIT_FAILED = 2  # the version failed to process
@@ -225,7 +225,8 @@ def download_images(comments: list[dict], out_dir: Path) -> dict[str, list[str]]
         for name, url in urls:
             out_dir.mkdir(parents=True, exist_ok=True)
             path = out_dir / name
-            urllib.request.urlretrieve(url, path)
+            with urllib.request.urlopen(url, timeout=60) as resp:
+                path.write_bytes(resp.read())
             found.setdefault(c["id"], []).append(str(path))
         for r in c.get("replies") or []:
             visit(r)

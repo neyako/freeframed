@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from typing import Optional
 from ..database import get_db
@@ -14,21 +15,20 @@ from ..services.approval_service import latest_version_approved
 router = APIRouter(prefix="/me", tags=["me"])
 
 
-def _visible_project_ids(db: Session, user: User):
+def _visible_project_ids(user: User):
     """Projects the user can browse: the workspace owner (superadmin) and agent
     accounts see every project, e.g. editors' Quick Shares; everyone else sees
     their memberships."""
     if user.is_superadmin or user.is_agent:
-        return db.query(Project.id).filter(Project.deleted_at.is_(None)).subquery()
+        return select(Project.id).where(Project.deleted_at.is_(None))
     return (
-        db.query(ProjectMember.project_id)
+        select(ProjectMember.project_id)
         .join(Project, Project.id == ProjectMember.project_id)
-        .filter(
+        .where(
             ProjectMember.user_id == user.id,
             ProjectMember.deleted_at.is_(None),
             Project.deleted_at.is_(None),
         )
-        .subquery()
     )
 
 
@@ -49,7 +49,7 @@ def list_my_assets(
         )
     else:
         query = db.query(Asset).filter(
-            Asset.project_id.in_(_visible_project_ids(db, current_user)),
+            Asset.project_id.in_(_visible_project_ids(current_user)),
             Asset.deleted_at.is_(None),
         )
 
@@ -71,27 +71,28 @@ def search_my_folders(
     current_user: User = Depends(get_current_user),
 ):
     """Search folders across all projects the user has access to."""
-    project_ids = _visible_project_ids(db, current_user)
+    project_ids = _visible_project_ids(current_user)
 
-    query = db.query(Folder).filter(
-        Folder.project_id.in_(project_ids),
-        Folder.deleted_at.is_(None),
+    query = (
+        db.query(Folder, Project.name)
+        .join(Project, Project.id == Folder.project_id)
+        .filter(
+            Folder.project_id.in_(project_ids),
+            Folder.deleted_at.is_(None),
+            Project.deleted_at.is_(None),
+        )
     )
     if q and q.strip():
         query = query.filter(Folder.name.ilike(f"%{q.strip()}%"))
 
-    folders = query.order_by(Folder.name).limit(limit).all()
-
-    # Include project name for context
-    results = []
-    for f in folders:
-        project = db.query(Project).filter(Project.id == f.project_id).first()
-        results.append({
-            "id": str(f.id),
-            "name": f.name,
-            "project_id": str(f.project_id),
-            "project_name": project.name if project else None,
-            "item_count": f.item_count if hasattr(f, 'item_count') else 0,
-        })
-    return results
+    rows = query.order_by(Folder.name).limit(limit).all()
+    return [
+        {
+            "id": str(folder.id),
+            "name": folder.name,
+            "project_id": str(folder.project_id),
+            "project_name": project_name,
+        }
+        for folder, project_name in rows
+    ]
 

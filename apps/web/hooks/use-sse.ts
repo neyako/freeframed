@@ -1,7 +1,6 @@
 'use client'
 
 import * as React from 'react'
-import { getAccessToken } from '@/lib/auth'
 
 // ─── Event payload types ──────────────────────────────────────────────────────
 
@@ -66,15 +65,11 @@ export function useSSE(projectId: string | null | undefined, options: UseSSEOpti
     function connect() {
       if (destroyed) return
 
-      const token = getAccessToken()
       // Use window.location.origin as a base so deployments behind a reverse
       // proxy can set NEXT_PUBLIC_API_URL to a relative path like "/api"
       // without crashing the URL constructor.
       const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
       const url = new URL(`${API_URL}/events/${projectId}`, base)
-      if (token) {
-        url.searchParams.set('token', token)
-      }
 
       es = new EventSource(url.toString(), { withCredentials: true })
 

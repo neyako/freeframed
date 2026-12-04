@@ -35,8 +35,8 @@ deployments. If that is the direction you want, use or contribute to mainline
 ## Quick Start: NAS / All-In-One
 
 The primary deployment path is [`docker-compose.aio.yml`](docker-compose.aio.yml)
-and [`deploy/allinone`](deploy/allinone/README.md). It runs the web UI, API,
-workers, PostgreSQL, Redis, MinIO, nginx, and supervisor in one container. All
+and [docs/deployment.md](docs/deployment.md). It runs the web UI, API,
+worker, PostgreSQL, Redis, MinIO, nginx, and supervisor in one container. All
 state lives in a bind mount.
 
 **Prerequisites:** Docker and Docker Compose.
@@ -60,10 +60,8 @@ Reverse proxy is optional on a trusted LAN. If you put nginx, Nginx Proxy
 Manager, Caddy, or another proxy in front, forward it to port `8080` and set
 `FRONTEND_URL` and `CORS_ORIGINS` to the public origin.
 
-See [deploy/allinone/README.md](deploy/allinone/README.md) for GPU flags,
-reverse proxy examples, backups, and object-storage notes.
-
-Full deployment details are in [docs/deployment.md](docs/deployment.md). If you
+See [docs/deployment.md](docs/deployment.md) for GPU flags,
+reverse proxy examples, backups, and object-storage notes. If you
 need a multi-container stack with separately managed services, use mainline
 [FreeFrame](https://github.com/Techiebutler/freeframe) — this fork ships only
 the all-in-one path.
@@ -102,7 +100,7 @@ nginx :80 in container, usually published as host :8080
                 ├── PostgreSQL on 127.0.0.1:5432
                 ├── Redis on 127.0.0.1:6379
                 ├── MinIO on 127.0.0.1:9000
-                └── Celery workers for transcoding and email
+                └── Celery worker for transcoding and scheduled cleanup
 ```
 
 ## Tech Stack
@@ -116,7 +114,7 @@ nginx :80 in container, usually published as host :8080
 | Transcoding  | FFmpeg (multi-bitrate HLS)                        |
 | Storage      | MinIO in all-in-one, or any S3-compatible service |
 | Proxy        | nginx in the container; bring your own TLS proxy  |
-| Auth         | JWT + magic code email login                      |
+| Auth         | httpOnly JWT cookies + agent API tokens           |
 
 ## Documentation
 

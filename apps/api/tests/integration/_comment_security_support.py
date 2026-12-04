@@ -141,10 +141,6 @@ def comment_security(db, make_project, make_user) -> CommentSecurityWorld:
         patch("apps.api.routers.comments.s3_service.get_s3_client", return_value=s3),
         patch("apps.api.routers.comments.s3_service._get_presign_client", return_value=s3),
         patch("apps.api.routers.comments.s3_service.delete_object") as s3_delete,
-        patch(
-            "apps.api.middleware.global_rate_limit.get_redis",
-            side_effect=ConnectionError,
-        ),
     ):
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[get_optional_user] = lambda: None

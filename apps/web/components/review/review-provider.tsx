@@ -11,11 +11,12 @@ import React, {
 } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useReviewStore } from "@/stores/review-store";
-import type { AssetResponse, AssetVersion, Comment } from "@/types";
+import type { CommentWithReplies } from "@/hooks/use-comments";
+import type { AssetResponse, AssetVersion } from "@/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface CreateCommentPayload {
+export interface CreateCommentPayload {
   body: string;
   version_id?: string;
   parent_id?: string;
@@ -30,10 +31,10 @@ interface ReviewContextValue {
   shareToken?: string;
   shareSession?: string | null;
   versions: AssetVersion[];
-  comments: Comment[];
+  comments: CommentWithReplies[];
   isLoading: boolean;
   error: string | null;
-  addComment: (payload: CreateCommentPayload) => Promise<Comment>;
+  addComment: (payload: CreateCommentPayload) => Promise<CommentWithReplies>;
   refetchComments: () => Promise<void>;
   refetchVersions: () => Promise<void>;
   pauseVideo: () => void;
@@ -130,7 +131,7 @@ export function ReviewProvider({
 }: ReviewProviderProps) {
   const [asset, setAsset] = useState<AssetResponse | null>(null);
   const [versions, setVersions] = useState<AssetVersion[]>([]);
-  const [comments, setComments] = useState<Comment[]>([]);
+  const [comments, setComments] = useState<CommentWithReplies[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const pauseHandlerRef = useRef<(() => void) | null>(null);
@@ -365,8 +366,8 @@ export function ReviewProvider({
   }, [assetId, currentVersion, fetchAsset, versions]);
 
   const addComment = useCallback(
-    async (payload: CreateCommentPayload): Promise<Comment> => {
-      let comment: Comment;
+    async (payload: CreateCommentPayload): Promise<CommentWithReplies> => {
+      let comment: CommentWithReplies;
       if (shareToken) {
         const API_URL =
           process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -392,7 +393,7 @@ export function ReviewProvider({
         if (!res.ok) throw new Error("Failed to post comment");
         comment = await res.json();
       } else {
-        comment = await api.post<Comment>(
+        comment = await api.post<CommentWithReplies>(
           `/assets/${assetId}/comments`,
           payload,
         );

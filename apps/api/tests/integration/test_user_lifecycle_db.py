@@ -43,7 +43,7 @@ def test_reinviting_deleted_user_restores_identity_without_live_grants(
     ))
     recipient.deleted_at = now
     db.commit()
-    monkeypatch.setattr(user_routes, "send_task_safe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(user_routes, "send_invite_email", lambda *args, **kwargs: None)
 
     resurrected = user_routes.invite_user(
         InviteRequest(email=recipient.email, name="Returning User"),

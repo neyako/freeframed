@@ -46,7 +46,7 @@ def test_inviting_an_address_that_differs_only_by_case_is_refused(db, make_user)
     make_user("bob@example.com")
     db.flush()
 
-    with patch.object(users, "send_task_safe"), patch.object(users, "get_workspace_name", return_value="ws"):
+    with patch.object(users, "send_invite_email"), patch.object(users, "get_workspace_name", return_value="ws"):
         with pytest.raises(HTTPException) as caught:
             users.invite_user(InviteRequest(email="Bob@Example.com", name="Bob"), db, admin)
 
