@@ -209,8 +209,8 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        preferManagedMediaSource: false,
         ...hlsStartConfig(),
+        preferManagedMediaSource: false,
       })
       hlsRef.current = hls
       hls.loadSource(src)

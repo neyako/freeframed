@@ -18,6 +18,14 @@ interface TokenResponse {
   token: string
 }
 
+interface SetupState {
+  id: number
+  preset: string
+  prompt: string
+  copied: boolean
+  copyError: string
+}
+
 /** Preset AI agents that upload cuts and babysit their review through ffd. */
 export function AgentsSection() {
   const { data: agents, error: loadError, mutate } = useSWR<AgentInfo[]>(AGENTS_KEY, () =>
@@ -25,9 +33,10 @@ export function AgentsSection() {
   )
   const [error, setError] = React.useState('')
   const [busy, setBusy] = React.useState<string | null>(null)
-  const [setup, setSetup] = React.useState<{ preset: string; prompt: string } | null>(null)
-  const [copied, setCopied] = React.useState(false)
+  const [setup, setSetup] = React.useState<SetupState | null>(null)
   const [toRemove, setToRemove] = React.useState<AgentInfo | null>(null)
+  const setupIdRef = React.useRef(0)
+  const copyReqIdRef = React.useRef(0)
 
   async function issue(agent: AgentInfo, path: string) {
     setError('')
@@ -35,6 +44,7 @@ export function AgentsSection() {
     try {
       const res = await api.post<TokenResponse>(path)
       setSetup({
+        id: ++setupIdRef.current,
         preset: agent.preset,
         prompt: agentSetupPrompt({
           name: res.agent.name,
@@ -42,8 +52,9 @@ export function AgentsSection() {
           origin: window.location.origin,
           apiUrl: API_URL,
         }),
+        copied: false,
+        copyError: '',
       })
-      setCopied(false)
       void mutate()
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to connect')
@@ -56,7 +67,7 @@ export function AgentsSection() {
     setError('')
     try {
       await api.delete(`${AGENTS_KEY}/${agent.preset}`)
-      if (setup?.preset === agent.preset) setSetup(null)
+      setSetup((cur) => (cur?.preset === agent.preset ? null : cur))
       void mutate()
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to remove')
@@ -65,9 +76,15 @@ export function AgentsSection() {
 
   async function copySetup() {
     if (!setup) return
-    if (await copyToClipboard(setup.prompt)) {
-      setCopied(true)
-    }
+    const setupId = setup.id
+    const reqId = ++copyReqIdRef.current
+    const ok = await copyToClipboard(setup.prompt)
+    if (copyReqIdRef.current !== reqId) return
+    setSetup((cur) =>
+      cur && cur.id === setupId
+        ? { ...cur, copied: ok, copyError: ok ? '' : 'Could not copy setup prompt' }
+        : cur,
+    )
   }
 
   return (
@@ -137,12 +154,17 @@ export function AgentsSection() {
                     </pre>
                     <div className="flex gap-2">
                       <Button size="sm" onClick={copySetup}>
-                        {copied ? 'Copied' : 'Copy setup'}
+                        {setup.copied ? 'Copied' : 'Copy setup'}
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setSetup(null)}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSetup(null)}
+                      >
                         Done
                       </Button>
                     </div>
+                    {setup.copyError && <p className="text-xs text-status-error">{setup.copyError}</p>}
                   </div>
                 )}
               </li>

@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker)](docker-compose.aio.yml)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](docs/contributing.md)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 freeframed is a fork of [FreeFrame](https://github.com/Techiebutler/freeframe), tuned for
 a single creator who wants to self-host media review on a NAS, mini PC, or office
@@ -121,8 +121,7 @@ nginx :80 in container, usually published as host :8080
 | Guide | Description |
 |-------|-------------|
 | [Deployment](docs/deployment.md) | NAS all-in-one setup, proxy, storage, backups |
-| [Architecture](docs/architecture.md) | System design, data flow, media pipeline, permissions |
-| [Contributing](docs/contributing.md) | Dev setup, testing, code style, PR process |
+| [Contributing](CONTRIBUTING.md) | Dev setup, testing, PR process |
 | [Environment Variables](.env.example) | Full config reference with comments |
 
 ## Contributing
@@ -130,7 +129,7 @@ nginx :80 in container, usually published as host :8080
 Contributions that improve the single-box creator workflow belong here. Work
 aimed at SaaS, multi-tenant, or production-house deployments belongs upstream in
 [FreeFrame](https://github.com/Techiebutler/freeframe). See
-[docs/contributing.md](docs/contributing.md).
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -1,0 +1,35 @@
+name: Docs Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "LICENSE"
+      - "docker-compose*.yml"
+      - "scripts/check_doc_links.py"
+      - ".github/workflows/docs-check.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "LICENSE"
+      - "docker-compose*.yml"
+      - "scripts/check_doc_links.py"
+      - ".github/workflows/docs-check.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  markdown-links:
+    name: Markdown & Doc Links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify local markdown and compose doc links
+        run: python3 scripts/check_doc_links.py
