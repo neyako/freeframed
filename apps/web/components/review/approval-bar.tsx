@@ -2,10 +2,11 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { CheckCircle2, XCircle, Clock } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { Check, CheckCircle2, Clock, Link2, XCircle } from 'lucide-react'
+import { cn, copyToClipboard, isSendEnter } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
+import { useAutoGrow } from '@/hooks/use-auto-grow'
 import { api } from '@/lib/api'
 import type { Approval, User, ApprovalStatus } from '@/types'
 
@@ -66,8 +67,20 @@ interface RejectNoteProps {
 function RejectNoteDialog({ onConfirm, onCancel, confirmLabel }: RejectNoteProps) {
   const [note, setNote] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
+  const [linkCopied, setLinkCopied] = React.useState(false)
+  const noteRef = React.useRef<HTMLTextAreaElement>(null)
+  useAutoGrow(noteRef, note)
+
+  // "Copied" is a brief confirmation, then the button reads as before
+  React.useEffect(() => {
+    if (!linkCopied) return
+    const timer = window.setTimeout(() => setLinkCopied(false), 2000)
+    return () => window.clearTimeout(timer)
+  }, [linkCopied])
 
   async function handleConfirm() {
+    // Enter gets here past the disabled button: send once
+    if (submitting) return
     setSubmitting(true)
     try {
       await onConfirm(note)
@@ -76,18 +89,45 @@ function RejectNoteDialog({ onConfirm, onCancel, confirmLabel }: RejectNoteProps
     }
   }
 
+  async function handleCopyLink() {
+    // Only says "Copied" when the link reached the clipboard
+    if (await copyToClipboard(window.location.href)) setLinkCopied(true)
+  }
+
+  const copyLabel = linkCopied ? 'Copied' : 'Copy review link'
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div role="dialog" aria-modal="true" aria-labelledby="reject-note-title" className="w-full max-w-sm rounded border border-border bg-bg-elevated p-5">
         <h3 id="reject-note-title" className="text-sm font-semibold text-text-primary mb-3">Request changes</h3>
         <textarea
-          className="w-full resize-none rounded-md border border-border bg-bg-secondary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent min-h-[80px]"
+          ref={noteRef}
+          // Grows with the text, then scrolls; 16px on phones so iOS doesn't zoom
+          className="block w-full resize-none overflow-y-auto rounded-md border border-border bg-bg-secondary px-3 py-2 text-[16px] leading-normal text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent min-h-[80px] max-h-[35vh] md:max-h-[45vh] md:text-[14px]"
           placeholder="Anything the comments don't cover (optional)"
           value={note}
           onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            if (isSendEnter(e)) {
+              e.preventDefault()
+              void handleConfirm()
+            }
+          }}
           autoFocus
         />
         <div className="mt-3 flex items-center justify-end gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mr-auto"
+            onClick={() => void handleCopyLink()}
+            title={copyLabel}
+            aria-label={copyLabel}
+          >
+            {linkCopied ? <Check /> : <Link2 />}
+            {/* Icon alone on phones so it fits beside the two buttons; "Copied" always shows */}
+            <span className={cn(!linkCopied && 'hidden sm:inline')}>{copyLabel}</span>
+          </Button>
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={submitting}>
             Cancel
           </Button>
