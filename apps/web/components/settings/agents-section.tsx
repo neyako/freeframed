@@ -67,6 +67,8 @@ export function AgentsSection() {
     if (!setup) return
     if (await copyToClipboard(setup.prompt)) {
       setCopied(true)
+    } else {
+      setError('Could not copy setup prompt')
     }
   }
 
