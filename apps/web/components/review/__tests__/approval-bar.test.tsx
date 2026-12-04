@@ -101,3 +101,55 @@ describe('ApprovalBar', () => {
     expect(screen.queryByRole('button', { name: 'Request changes' })).not.toBeInTheDocument()
   })
 })
+
+describe('RejectNoteDialog ergonomics', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.data = []
+    mocks.error = null
+    mocks.post.mockResolvedValue({})
+    mocks.mutate.mockResolvedValue(undefined)
+  })
+
+  function openDialog() {
+    render(<ApprovalBar assetId="asset-1" versionId="version-1" currentUserId="reviewer" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    return screen.getByPlaceholderText("Anything the comments don't cover (optional)") as HTMLTextAreaElement
+  }
+
+  it('copies the current review URL and briefly shows confirmation', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    openDialog()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy review link' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(window.location.href))
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+  })
+
+  it('submits on desktop Enter but leaves IME and coarse-pointer Enter alone', async () => {
+    const textarea = openDialog()
+    fireEvent.change(textarea, { target: { value: 'Please adjust the cut' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true })
+    expect(mocks.post).not.toHaveBeenCalled()
+    const matchMedia = vi.fn().mockReturnValue({ matches: false })
+    vi.stubGlobal('matchMedia', matchMedia)
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/assets/asset-1/reject', {
+      version_id: 'version-1', note: 'Please adjust the cut',
+    }))
+    mocks.post.mockClear()
+    matchMedia.mockReturnValue({ matches: true })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(mocks.post).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it('uses mobile-safe text sizing and auto-grow textarea behavior', () => {
+    const textarea = openDialog()
+    expect(textarea.className).toContain('text-base')
+    expect(textarea.className).toContain('overflow-hidden')
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 120 })
+    fireEvent.change(textarea, { target: { value: 'A longer note' } })
+    expect(textarea.style.height).toBe('120px')
+  })
+})
