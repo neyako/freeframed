@@ -1,7 +1,7 @@
 import logging
 import re
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Optional, TypedDict
 from urllib.parse import quote
@@ -965,6 +965,108 @@ def export_comments(
             )
         },
     )
+
+
+@router.get("/share/{token}/comments/export")
+def export_share_comments(
+    token: str,
+    asset_id: Optional[uuid.UUID] = None,
+    version_id: Optional[uuid.UUID] = None,
+    format: str = Query(default="csv"),
+    include_resolved: bool = Query(default=True),
+    fps: Optional[float] = Query(default=None, gt=0),
+    start_tc: str = Query(default="01:00:00:00"),
+    share_session: Optional[str] = Query(None, alias="share_session"),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    """Export public comments for one asset visible through a share link."""
+    link = validate_share_link_with_session(
+        db, token, share_session=share_session, current_user=current_user,
+    )
+    if format not in EXPORT_FORMATS:
+        raise HTTPException(status_code=422, detail=f"Unsupported format '{format}'. Use one of: {', '.join(EXPORT_FORMATS)}")
+
+    target_asset_id = link.asset_id or asset_id
+    if not target_asset_id:
+        raise HTTPException(status_code=400, detail="asset_id is required for folder shares")
+    asset = _get_asset(db, target_asset_id)
+    validate_asset_in_share(db, link, asset)
+    version = resolve_share_version(db, link, asset, version_id)
+    media_file = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
+
+    spec = None
+    if format == "csv":
+        stored_fps = media_file.fps if media_file else None
+        if fps or stored_fps:
+            spec = comment_export.snap_fps(fps or stored_fps)
+    else:
+        if asset.asset_type != AssetType.video:
+            raise HTTPException(status_code=422, detail="EDL/FCPXML/Premiere XML export is only available for video assets; use format=csv")
+        effective_fps = fps or (media_file.fps if media_file else None)
+        if not effective_fps:
+            raise HTTPException(status_code=422, detail={"code": "fps_required", "message": "Frame rate unknown for this version; pass ?fps= (e.g. 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60)"})
+        spec = comment_export.snap_fps(effective_fps)
+        if spec is None:
+            raise HTTPException(status_code=422, detail=f"Unsupported frame rate {effective_fps}; supported: " + ", ".join(str(round(s.fps, 3)) for s in comment_export.FPS_TABLE))
+        if format == "edl":
+            if not _START_TC_RE.match(start_tc):
+                raise HTTPException(status_code=422, detail="start_tc must be HH:MM:SS:FF")
+            hh, mm, ss, ff = (int(p) for p in re.split(r"[:;]", start_tc))
+            if not (hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase):
+                raise HTTPException(status_code=422, detail="start_tc out of range for the frame rate")
+
+    comments = db.query(Comment).filter(
+        Comment.asset_id == asset.id,
+        Comment.version_id == version.id,
+        Comment.parent_id.is_(None),
+        Comment.deleted_at.is_(None),
+        Comment.visibility == "public",
+    ).order_by(Comment.created_at.asc()).all()
+    data = _fetch_comment_tree_data(
+        db, comments, asset_id=asset.id, version_id=version.id, public_only=True,
+    )
+    visible_comments = []
+    pending = deque(comments)
+    while pending:
+        comment = pending.popleft()
+        visible_comments.append(comment)
+        pending.extend(data["comments_by_parent"].get(comment.id, []))
+
+    rows = []
+    for c in visible_comments:
+        author = data["users"].get(c.author_id) if c.author_id else data["guests"].get(c.guest_author_id) if c.guest_author_id else None
+        rows.append(comment_export.CommentRow(
+            id=str(c.id), parent_id=str(c.parent_id) if c.parent_id else None,
+            # Share comment payloads expose author names, never email addresses.
+            author_name=(author.name or "Unknown") if author else "Unknown",
+            author_email="", body=c.body,
+            timecode_start=c.timecode_start, timecode_end=c.timecode_end,
+            resolved=bool(c.resolved), created_at=c.created_at,
+            version_number=version.version_number,
+        ))
+    if not include_resolved:
+        rows = [r for r in rows if not r.resolved]
+    duration_frames = 0
+    if spec is not None and media_file is not None and media_file.duration_seconds:
+        duration_frames = comment_export.seconds_to_frames(media_file.duration_seconds, spec)
+    if format == "csv":
+        content = "\ufeff" + comment_export.to_csv(rows, spec)
+    else:
+        markers = comment_export.build_markers(rows, spec, include_resolved)
+        if format == "edl":
+            content = comment_export.to_edl(markers, spec, comment_export.tc_to_frames(start_tc, spec), asset.name)
+        elif format == "fcpxml":
+            content = comment_export.to_fcpxml(markers, spec, asset.name, duration_frames)
+        else:
+            content = comment_export.to_premiere_xml(markers, spec, asset.name, duration_frames)
+    media_type, ext = EXPORT_FORMATS[format]
+    safe_name = re.sub(r"[^\w\-. ]", "_", asset.name, flags=re.ASCII).strip() or "asset"
+    filename = f"{safe_name}_v{version.version_number}_comments.{ext}"
+    utf8_name = quote(f"{asset.name}_v{version.version_number}_comments.{ext}", safe="")
+    return Response(content=content, media_type=media_type, headers={
+        "Content-Disposition": f'attachment; filename="{filename}"; filename*=UTF-8\'\'{utf8_name}',
+    })
 
 
 # ── Guest comments (via share link) ───────────────────────────────────────────
