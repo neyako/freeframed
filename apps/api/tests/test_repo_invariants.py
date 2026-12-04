@@ -20,6 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Annotated, get_args
 from unittest.mock import patch
 
 import pytest
@@ -659,6 +660,7 @@ def _collect_alias_names(val_alias) -> set[str]:
     if isinstance(val_alias, str):
         names.add(val_alias)
     elif hasattr(val_alias, "path") and getattr(val_alias, "path", None):
+        # First segment of AliasPath is the top-level HTTP query parameter name.
         first = val_alias.path[0]
         if isinstance(first, str):
             names.add(first)
@@ -670,9 +672,6 @@ def _collect_alias_names(val_alias) -> set[str]:
 
 def _flatten_query_model_field_names(annotation) -> set[str]:
     """Flatten Pydantic BaseModel fields used in FastAPI `Annotated[Model, Query()]`."""
-    from typing import get_args
-    from pydantic import BaseModel
-
     names: set[str] = set()
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         for field_name, field_info in annotation.model_fields.items():
@@ -725,7 +724,6 @@ class _ProbeShareQueryModel(BaseModel):
 def test_share_endpoints_security_invariants():
     """All /share/{token} endpoints must keep passwords out of query strings,
     validate the share session on sub-endpoints, and validate asset membership."""
-    from typing import Annotated
     from fastapi import Depends, FastAPI, Query
 
     share_routes = [
@@ -764,6 +762,7 @@ def test_share_endpoints_security_invariants():
     def _probe_model_ep(q):
         return {}
 
+    # Set concrete annotation directly because `from __future__ import annotations` stringifies local signatures.
     _probe_model_ep.__annotations__ = {"q": Annotated[_ProbeShareQueryModel, Query()]}
 
     probe.get("/share/{token}/probe-dep")(_probe_dep_ep)
@@ -1040,6 +1039,16 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
                 "  > [list-bq-fence](./ignored-list-bq-fence.md)",
                 "  > ```",
                 "  > Visible after list-item bq fence: [broken](./missing-after-list-bq-fence.md)",
+                "",
+                "- list item with quoted continuation fence",
+                "  > ```markdown",
+                "  > [list-cont-bq-fence](./ignored-list-cont-bq-fence.md)",
+                "> Visible in top-level bq after list ends: [broken](./missing-after-list-cont-bq-fence.md)",
+                "",
+                "- list item with quoted continuation HTML comment",
+                "  > <!--",
+                "  > [list-cont-bq-comment](./ignored-list-cont-bq-comment.md)",
+                "> Visible in top-level bq after comment ends: [broken](./missing-after-list-cont-bq-comment.md)",
             ]
         )
         + "\n",
@@ -1066,6 +1075,8 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
         "README.md -> ./missing-after-nested-bq-fence.md",
         "README.md -> ./missing-after-nested-bq-comment.md",
         "README.md -> ./missing-after-list-bq-fence.md",
+        "README.md -> ./missing-after-list-cont-bq-fence.md",
+        "README.md -> ./missing-after-list-cont-bq-comment.md",
     }
 
 

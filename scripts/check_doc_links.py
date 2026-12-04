@@ -138,7 +138,17 @@ def _strip_markdown_code(text: str) -> str:
                 out_lines.append("")
                 continue
 
-        bq_depth, rest = _strip_bq(line)
+        # If currently inside a list item, resolve list indentation before stripping
+        # additional `>` markers so a quoted continuation line (`  > ``` `) binds to the
+        # list item instead of becoming a top-level blockquote.
+        if list_indent is not None:
+            cur_bq, cur_rest = _strip_bq(line, prev_bq_depth)
+            if cur_bq == prev_bq_depth and cur_rest.strip() and _leading_indent(cur_rest) >= list_indent:
+                bq_depth, rest = cur_bq, cur_rest
+            else:
+                bq_depth, rest = _strip_bq(line)
+        else:
+            bq_depth, rest = _strip_bq(line)
         if bq_depth != prev_bq_depth:
             list_indent = None
             prev_bq_depth = bq_depth

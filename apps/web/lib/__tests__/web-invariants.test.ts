@@ -413,7 +413,12 @@ function disablesManagedMediaSource(sf: ts.SourceFile): boolean {
         if (prop.name.text === 'preferManagedMediaSource') {
           disabled = false
         }
-      } else if (ts.isPropertyAssignment(prop)) {
+      } else if (
+        ts.isPropertyAssignment(prop) ||
+        ts.isGetAccessorDeclaration(prop) ||
+        ts.isSetAccessorDeclaration(prop) ||
+        ts.isMethodDeclaration(prop)
+      ) {
         let keyName: string | null = null
         let dynamicKey = false
         if (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)) {
@@ -430,7 +435,9 @@ function disablesManagedMediaSource(sf: ts.SourceFile): boolean {
           // A dynamic computed key after `preferManagedMediaSource: false` could override it.
           disabled = false
         } else if (keyName === 'preferManagedMediaSource') {
-          disabled = unwrapExpr(prop.initializer).kind === ts.SyntaxKind.FalseKeyword
+          disabled =
+            ts.isPropertyAssignment(prop) &&
+            unwrapExpr(prop.initializer).kind === ts.SyntaxKind.FalseKeyword
         }
       }
     }
@@ -523,6 +530,7 @@ describe('web repository invariants', () => {
       `const h = new Hls({ preferManagedMediaSource: false, ...cfg })\n`,
       `const h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource: true })\n`,
       `const h = new Hls({ preferManagedMediaSource: false, ['preferManagedMediaSource']: true })\n`,
+      `const h = new Hls({ preferManagedMediaSource: false, get ['preferManagedMediaSource']() { return true } })\n`,
       `const h = new Hls({ preferManagedMediaSource: false, [key]: true })\n`,
       `const h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource })\n`,
       `const a = new Hls({ preferManagedMediaSource: false })\nconst b = new Hls({ enableWorker: true })\n`,

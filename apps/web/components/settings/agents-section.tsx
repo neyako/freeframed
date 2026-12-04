@@ -27,6 +27,7 @@ export function AgentsSection() {
   const [busy, setBusy] = React.useState<string | null>(null)
   const [setup, setSetup] = React.useState<{ preset: string; prompt: string } | null>(null)
   const [copied, setCopied] = React.useState(false)
+  const [copyError, setCopyError] = React.useState('')
   const [toRemove, setToRemove] = React.useState<AgentInfo | null>(null)
 
   async function issue(agent: AgentInfo, path: string) {
@@ -44,6 +45,7 @@ export function AgentsSection() {
         }),
       })
       setCopied(false)
+      setCopyError('')
       void mutate()
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to connect')
@@ -56,7 +58,10 @@ export function AgentsSection() {
     setError('')
     try {
       await api.delete(`${AGENTS_KEY}/${agent.preset}`)
-      if (setup?.preset === agent.preset) setSetup(null)
+      if (setup?.preset === agent.preset) {
+        setSetup(null)
+        setCopyError('')
+      }
       void mutate()
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to remove')
@@ -66,11 +71,11 @@ export function AgentsSection() {
   async function copySetup() {
     if (!setup) return
     if (await copyToClipboard(setup.prompt)) {
-      setError('')
+      setCopyError('')
       setCopied(true)
     } else {
       setCopied(false)
-      setError('Could not copy setup prompt')
+      setCopyError('Could not copy setup prompt')
     }
   }
 
@@ -143,10 +148,18 @@ export function AgentsSection() {
                       <Button size="sm" onClick={copySetup}>
                         {copied ? 'Copied' : 'Copy setup'}
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setSetup(null)}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSetup(null)
+                          setCopyError('')
+                        }}
+                      >
                         Done
                       </Button>
                     </div>
+                    {copyError && <p className="text-xs text-status-error">{copyError}</p>}
                   </div>
                 )}
               </li>

@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('swr', () => ({
   default: () => ({
-    data: [{ preset: 'claude', name: 'Claude', avatar_url: null, connected_at: null }],
+    data: [
+      { preset: 'claude', name: 'Claude', avatar_url: null, connected_at: null },
+      { preset: 'gemini', name: 'Gemini', avatar_url: null, connected_at: '2026-12-01T00:00:00Z' },
+    ],
     error: null,
     mutate: mocks.mutate,
   }),
@@ -63,10 +66,31 @@ describe('AgentsSection copySetup', () => {
     expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument()
     expect(await screen.findByText('Could not copy setup prompt')).toBeInTheDocument()
 
-    // Retry succeeds: clears prior error and switches button label to Copied
+    // Retry succeeds: clears prior copy error and switches button label to Copied
     fireEvent.click(screen.getByRole('button', { name: 'Copy setup' }))
     await waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledTimes(3))
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
     expect(screen.queryByText('Could not copy setup prompt')).not.toBeInTheDocument()
+  })
+
+  it('keeps an unrelated agent token-rotation error visible when copying another setup prompt succeeds', async () => {
+    mocks.post
+      .mockResolvedValueOnce({
+        agent: { preset: 'claude', name: 'Claude', avatar_url: null, connected_at: '2026-12-01T00:00:00Z' },
+        token: 'ffd_secret_once',
+      })
+      .mockRejectedValueOnce(new Error('Gemini rotation failed'))
+    mocks.copyToClipboard.mockResolvedValue(true)
+    render(<AgentsSection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    await screen.findByRole('button', { name: 'Copy setup' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    expect(await screen.findByText('Gemini rotation failed')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy setup' }))
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    expect(screen.getByText('Gemini rotation failed')).toBeInTheDocument()
   })
 })
