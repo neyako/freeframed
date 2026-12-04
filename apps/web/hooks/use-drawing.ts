@@ -92,7 +92,7 @@ export function useDrawing(): UseDrawingReturn {
     if (!el) return
 
     // If Fabric is already attached to THIS element, skip re-init
-    if (sharedFabric && (sharedFabric as any).lowerCanvasEl === el) return
+    if (sharedFabric && sharedFabric.lowerCanvasEl === el) return
 
     let disposed = false
 
@@ -160,7 +160,7 @@ export function useDrawing(): UseDrawingReturn {
     const canvas = sharedFabric
     const el = canvasRef.current
     // Only the canvas-owning hook instance mutates Fabric tool state
-    if (!canvas || !el || (canvas as any).lowerCanvasEl !== el) return
+    if (!canvas || !el || canvas.lowerCanvasEl !== el) return
 
     if (!isDrawingMode) {
       canvas.isDrawingMode = false
@@ -199,7 +199,7 @@ export function useDrawing(): UseDrawingReturn {
     const el = canvasRef.current
     // Only the canvas-owning hook instance binds shape gesture handlers; non-canvas
     // consumers (e.g. CommentInput calling useDrawing for undo/clear) must not duplicate them.
-    if (!canvas || !el || (canvas as any).lowerCanvasEl !== el) return
+    if (!canvas || !el || canvas.lowerCanvasEl !== el) return
 
     let startX = 0
     let startY = 0

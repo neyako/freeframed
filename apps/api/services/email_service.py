@@ -94,6 +94,7 @@ def _send_smtp_once(to_email: str, raw_message: str) -> tuple[bool, bool, Except
                 send_result = (True, False, None)
             except Exception as exc:
                 send_result = (False, _is_4xx_rejection(exc), exc)
+        assert send_result is not None
         return send_result
     except Exception as exc:
         if send_result is not None:

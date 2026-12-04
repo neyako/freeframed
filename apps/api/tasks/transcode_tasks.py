@@ -33,11 +33,25 @@ def process_asset(self, asset_id: str, version_id: str):
     """Main processing task dispatched after upload completes."""
     db = SessionLocal()
     try:
-        version = db.query(AssetVersion).filter(AssetVersion.id == uuid.UUID(version_id)).first()
+        version = (
+            db.query(AssetVersion)
+            .filter(
+                AssetVersion.id == uuid.UUID(version_id),
+                AssetVersion.deleted_at.is_(None),
+            )
+            .first()
+        )
         if not version or version.processing_status == ProcessingStatus.ready:
             return  # already cleaned up or transcoded
 
-        asset = db.query(Asset).filter(Asset.id == uuid.UUID(asset_id)).first()
+        asset = (
+            db.query(Asset)
+            .filter(
+                Asset.id == uuid.UUID(asset_id),
+                Asset.deleted_at.is_(None),
+            )
+            .first()
+        )
         if not asset:
             if version:
                 version.processing_status = ProcessingStatus.failed

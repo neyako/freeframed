@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, aliased
 from ..config import settings
 from ..database import get_db
 from ..middleware.auth import get_current_user, get_optional_user
+from ..middleware.rate_limit import rate_limit
 from ..models.asset import Asset, AssetType, AssetVersion, MediaFile, ProcessingStatus
 from ..models.comment import Annotation, Comment, CommentAttachment, CommentReaction
 from ..models.user import User, UserStatus, GuestUser
@@ -946,7 +947,10 @@ def export_comments(
 
 # ── Guest comments (via share link) ───────────────────────────────────────────
 
-@router.get("/share/{token}/comments")
+@router.get(
+    "/share/{token}/comments",
+    dependencies=[Depends(rate_limit("share_comments_read", 120, 60))],
+)
 def list_share_comments(
     token: str,
     asset_id: Optional[uuid.UUID] = None,
@@ -1000,7 +1004,11 @@ def list_share_comments(
     return [_assemble_comment_response(comment, data) for comment in top_level]
 
 
-@router.delete("/share/{token}/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/share/{token}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit("share_comment_delete", 30, 60))],
+)
 def delete_share_comment(
     token: str,
     comment_id: uuid.UUID,
@@ -1043,7 +1051,12 @@ def delete_share_comment(
     db.commit()
 
 
-@router.post("/share/{token}/comment", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/share/{token}/comment",
+    response_model=CommentResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("share_comment_create", 30, 60))],
+)
 def guest_comment(
     token: str,
     body: GuestCommentCreate,

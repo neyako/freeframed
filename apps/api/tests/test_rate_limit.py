@@ -139,3 +139,13 @@ class TestCorsOnShortCircuitedResponses:
 
         assert resp.status_code == 200
         check.assert_not_called()
+
+    def test_public_share_routes_enforce_route_rate_limits(self, client):
+        with patch("apps.api.middleware.rate_limit.check_rate_limit", return_value=(False, 12)):
+            assets_resp = client.get("/share/tok/assets")
+            comments_resp = client.get("/share/tok/comments")
+
+        assert assets_resp.status_code == 429
+        assert assets_resp.headers["retry-after"] == "12"
+        assert comments_resp.status_code == 429
+        assert comments_resp.headers["retry-after"] == "12"

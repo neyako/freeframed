@@ -451,7 +451,11 @@ def list_folder_share_links(
 
 # ── Folder share public endpoints ─────────────────────────────────────────────
 
-@router.get("/share/{token}/assets", response_model=FolderShareAssetsResponse)
+@router.get(
+    "/share/{token}/assets",
+    response_model=FolderShareAssetsResponse,
+    dependencies=[Depends(rate_limit("share_assets", 120, 60))],
+)
 def get_folder_share_assets(
     token: str,
     folder_id: Optional[uuid.UUID] = None,
@@ -628,7 +632,10 @@ def get_folder_share_assets(
     )
 
 
-@router.get("/share/{token}/versions/{asset_id}")
+@router.get(
+    "/share/{token}/versions/{asset_id}",
+    dependencies=[Depends(rate_limit("share_versions", 120, 60))],
+)
 def list_share_versions(
     token: str,
     asset_id: uuid.UUID,
@@ -685,7 +692,10 @@ def list_share_versions(
     ]
 
 
-@router.get("/share/{token}/stream/{asset_id}")
+@router.get(
+    "/share/{token}/stream/{asset_id}",
+    dependencies=[Depends(rate_limit("share_stream", 120, 60))],
+)
 def get_share_stream_url(
     token: str,
     asset_id: uuid.UUID,
