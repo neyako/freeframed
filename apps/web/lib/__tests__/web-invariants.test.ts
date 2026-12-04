@@ -96,10 +96,13 @@ function unwrapHandlerFunction(expr: ts.Expression): ts.FunctionLikeDeclarationB
     return cur
   }
   if (ts.isCallExpression(cur) && cur.arguments.length > 0) {
-    const callee = cur.expression
+    const callee = unwrapExpr(cur.expression)
     const isUseCallback =
       (ts.isIdentifier(callee) && callee.text === 'useCallback') ||
-      (ts.isPropertyAccessExpression(callee) && callee.name.text === 'useCallback')
+      (ts.isPropertyAccessExpression(callee) && callee.name.text === 'useCallback') ||
+      (ts.isElementAccessExpression(callee) &&
+        ts.isStringLiteralLike(unwrapExpr(callee.argumentExpression)) &&
+        (unwrapExpr(callee.argumentExpression) as ts.StringLiteralLike).text === 'useCallback')
     if (isUseCallback) {
       return unwrapHandlerFunction(cur.arguments[0])
     }
@@ -224,25 +227,6 @@ function collectDirectlyInvokedHandlers(
 
   scan(rootFn)
   return result
-}
-
-function callsImportedInFile(
-  sf: ts.SourceFile,
-  moduleSpec: string,
-  exportName: string,
-  checker: ts.TypeChecker,
-): boolean {
-  let found = false
-  function visit(node: ts.Node) {
-    if (found) return
-    if (ts.isCallExpression(node) && isImportedFrom(node.expression, moduleSpec, exportName, checker)) {
-      found = true
-      return
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return found
 }
 
 /** True only when `fn` (or a local helper directly called by `fn`, excluding uncalled nested
@@ -382,14 +366,16 @@ function touchesScrollHeight(sf: ts.SourceFile): boolean {
   let found = false
   function visit(node: ts.Node) {
     if (found) return
-    if (
-      (ts.isPropertyAccessExpression(node) && node.name.text === 'scrollHeight') ||
-      (ts.isElementAccessExpression(node) &&
-        ts.isStringLiteralLike(node.argumentExpression) &&
-        node.argumentExpression.text === 'scrollHeight')
-    ) {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'scrollHeight') {
       found = true
       return
+    }
+    if (ts.isElementAccessExpression(node)) {
+      const arg = unwrapExpr(node.argumentExpression)
+      if (ts.isStringLiteralLike(arg) && arg.text === 'scrollHeight') {
+        found = true
+        return
+      }
     }
     ts.forEachChild(node, visit)
   }
@@ -397,24 +383,131 @@ function touchesScrollHeight(sf: ts.SourceFile): boolean {
   return found
 }
 
+/** True only when `sf` constructs `new Hls({ ..., preferManagedMediaSource: false })`
+ * in executable code (ignoring comments or string literals). */
+function disablesManagedMediaSource(sf: ts.SourceFile): boolean {
+  let found = false
+  function visit(node: ts.Node) {
+    if (found) return
+    if (
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(unwrapExpr(node.expression)) &&
+      (unwrapExpr(node.expression) as ts.Identifier).text === 'Hls' &&
+      node.arguments &&
+      node.arguments.length > 0
+    ) {
+      const cfg = unwrapExpr(node.arguments[0])
+      if (ts.isObjectLiteralExpression(cfg)) {
+        for (const prop of cfg.properties) {
+          if (
+            ts.isPropertyAssignment(prop) &&
+            ((ts.isIdentifier(prop.name) && prop.name.text === 'preferManagedMediaSource') ||
+              (ts.isStringLiteralLike(prop.name) && prop.name.text === 'preferManagedMediaSource')) &&
+            unwrapExpr(prop.initializer).kind === ts.SyntaxKind.FalseKeyword
+          ) {
+            found = true
+            return
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return found
+}
+
+/** True only when `el` has a `ref={id}` attribute whose TypeScript symbol is passed
+ * as the first argument to a call to `useAutoGrow` imported from `'@/hooks/use-auto-grow'`. */
+function textareaWiredToAutoGrow(
+  el: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+  sf: ts.SourceFile,
+  checker: ts.TypeChecker,
+): boolean {
+  const refAttr = getJsxAttr(el, 'ref')
+  if (!refAttr?.initializer || !ts.isJsxExpression(refAttr.initializer) || !refAttr.initializer.expression) {
+    return false
+  }
+  const refExpr = unwrapExpr(refAttr.initializer.expression)
+  if (!ts.isIdentifier(refExpr)) return false
+  const refSym = checker.getSymbolAtLocation(refExpr)
+  if (!refSym) return false
+
+  let wired = false
+  function visit(node: ts.Node) {
+    if (wired) return
+    if (
+      ts.isCallExpression(node) &&
+      node.arguments.length > 0 &&
+      isImportedFrom(node.expression, '@/hooks/use-auto-grow', 'useAutoGrow', checker)
+    ) {
+      const firstArg = unwrapExpr(node.arguments[0])
+      if (ts.isIdentifier(firstArg) && checker.getSymbolAtLocation(firstArg) === refSym) {
+        wired = true
+        return
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return wired
+}
+
+function getTextareaRefName(
+  el: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+): string | null {
+  const refAttr = getJsxAttr(el, 'ref')
+  if (!refAttr?.initializer || !ts.isJsxExpression(refAttr.initializer) || !refAttr.initializer.expression) {
+    return null
+  }
+  const refExpr = unwrapExpr(refAttr.initializer.expression)
+  return ts.isIdentifier(refExpr) ? refExpr.text : null
+}
+
 describe('web repository invariants', () => {
   it('disables ManagedMediaSource in hls.js so iOS Safari uses native HLS', () => {
-    const player = readWebFile('hooks/use-video-player.ts')
-    expect(player).toContain('preferManagedMediaSource: false')
+    const { sf } = parseTsxWithChecker(readWebFile('hooks/use-video-player.ts'), 'hooks/use-video-player.ts')
+    expect(
+      disablesManagedMediaSource(sf),
+      'hooks/use-video-player.ts must pass preferManagedMediaSource: false to new Hls(...)',
+    ).toBe(true)
+
+    // Comment-only mention must not satisfy the AST check
+    const commentOnly = parseTsxWithChecker(
+      `// new Hls({ preferManagedMediaSource: false })\nconst h = new Hls({ enableWorker: true })\n`,
+    )
+    expect(disablesManagedMediaSource(commentOnly.sf)).toBe(false)
   })
 
-  it('wires useAutoGrow, isSendEnter, and 16px mobile font size on comment/reply/edit textareas', () => {
-    for (const rel of ['components/review/comment-input.tsx', 'components/review/comment-panel.tsx']) {
+  it('wires per-textarea useAutoGrow, 16px mobile font, and explicit Enter-submit handling on comment/reply/edit textareas', () => {
+    // Expected textarea policies:
+    // - comment-input.tsx: composer (`textareaRef`) submits on Enter via isSendEnter.
+    // - comment-panel.tsx: reply (`inputRef`) submits on Enter via isSendEnter;
+    //   edit (`editRef`) is Save-button-only (no onKeyDown; if added later, must use isSendEnter).
+    const expectations: Record<string, { enterSubmitRefs: string[]; buttonOnlyRefs: string[] }> = {
+      'components/review/comment-input.tsx': {
+        enterSubmitRefs: ['textareaRef'],
+        buttonOnlyRefs: [],
+      },
+      'components/review/comment-panel.tsx': {
+        enterSubmitRefs: ['inputRef'],
+        buttonOnlyRefs: ['editRef'],
+      },
+    }
+
+    for (const [rel, expected] of Object.entries(expectations)) {
       const { sf, checker } = parseTsxWithChecker(readWebFile(rel), rel)
       const textareas = findTextareaElements(sf)
       expect(textareas.length, `${rel} must render at least one <textarea>`).toBeGreaterThan(0)
-      expect(
-        callsImportedInFile(sf, '@/hooks/use-auto-grow', 'useAutoGrow', checker),
-        `${rel} must call useAutoGrow imported from '@/hooks/use-auto-grow'`,
-      ).toBe(true)
 
-      let keyDownCount = 0
+      const seenEnterSubmitRefs = new Set<string>()
       for (const el of textareas) {
+        const refName = getTextareaRefName(el)
+        expect(
+          textareaWiredToAutoGrow(el, sf, checker),
+          `<textarea ref={${refName ?? 'missing'}}> in ${rel} must wire its ref into useAutoGrow from '@/hooks/use-auto-grow'`,
+        ).toBe(true)
+
         const classAttr = getJsxAttr(el, 'className')
         expect(
           classAttr?.getText(sf) ?? '',
@@ -422,8 +515,14 @@ describe('web repository invariants', () => {
         ).toMatch(/(?:^|\s|["'`])(text-\[16px\]|text-base)(?:\s|["'`]|$)/)
 
         const keyDownAttr = getJsxAttr(el, 'onKeyDown')
-        if (!keyDownAttr) continue
-        keyDownCount++
+        if (!keyDownAttr) {
+          expect(
+            refName && expected.buttonOnlyRefs.includes(refName),
+            `<textarea ref={${refName ?? 'unknown'}}> in ${rel} omits onKeyDown but is not declared button-only`,
+          ).toBe(true)
+          continue
+        }
+        if (refName) seenEnterSubmitRefs.add(refName)
         const handler = resolveOnKeyDownHandler(keyDownAttr, checker)
         expect(handler, `Could not resolve <textarea> onKeyDown handler in ${rel}`).not.toBeNull()
         expect(
@@ -435,7 +534,13 @@ describe('web repository invariants', () => {
           `<textarea> onKeyDown handler in ${rel} must not bypass isSendEnter with raw Enter checks`,
         ).toBe(false)
       }
-      expect(keyDownCount, `${rel} must have at least one <textarea> using isSendEnter`).toBeGreaterThan(0)
+
+      for (const reqRef of expected.enterSubmitRefs) {
+        expect(
+          seenEnterSubmitRefs.has(reqRef),
+          `${rel} must wire <textarea ref={${reqRef}}> with an onKeyDown handler using isSendEnter`,
+        ).toBe(true)
+      }
     }
   })
 
@@ -625,7 +730,7 @@ describe('web repository invariants', () => {
         function overloaded(e: any): void {
           if (isSendEnter(e)) submit()
         }
-        const $onKey = React.useCallback<(e: KeyboardEvent) => void>((e) => {
+        const $onKey = (React.useCallback)<(e: KeyboardEvent) => void>((e) => {
           if (isSendEnter(e)) submit()
         }, [])
         const onAsync = async (e: KeyboardEvent): Promise<{ ok: boolean }> => {
@@ -645,5 +750,23 @@ describe('web repository invariants', () => {
       const h = resolveOnKeyDownHandler(getJsxAttr(ta, 'onKeyDown')!, complex.checker)!
       expect(handlerCallsImported(h, '@/lib/utils', 'isSendEnter', complex.checker)).toBe(true)
     }
+
+    // Per-textarea useAutoGrow: wiring replyRef must NOT satisfy an unwired editRef
+    const missingEditGrow = parseTsxWithChecker(`
+      import { useAutoGrow } from '@/hooks/use-auto-grow'
+      function Panel() {
+        const replyRef = useRef(null)
+        const editRef = useRef(null)
+        useAutoGrow(replyRef, body)
+        return <><textarea ref={replyRef} /><textarea ref={editRef} /></>
+      }
+    `)
+    const [replyTa, editTa] = findTextareaElements(missingEditGrow.sf)
+    expect(textareaWiredToAutoGrow(replyTa, missingEditGrow.sf, missingEditGrow.checker)).toBe(true)
+    expect(textareaWiredToAutoGrow(editTa, missingEditGrow.sf, missingEditGrow.checker)).toBe(false)
+
+    // Parenthesized bracket scrollHeight access is still caught
+    const parenScroll = parseTsxWithChecker(`function f(el: any) { return el[('scrollHeight')] }`)
+    expect(touchesScrollHeight(parenScroll.sf)).toBe(true)
   })
 })

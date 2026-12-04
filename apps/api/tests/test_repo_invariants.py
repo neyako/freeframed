@@ -602,6 +602,23 @@ def _extract_worker_queues_from_dev_compose() -> set[str]:
     return queues
 
 
+def _unrouted_beat_entries(beat_schedule: dict, allowed_queues: set[str]) -> list[str]:
+    unrouted: list[str] = []
+    for sched_name, entry in (beat_schedule or {}).items():
+        task_name = entry["task"]
+        task = celery_app.tasks.get(task_name)
+        opts: dict = {}
+        if task and getattr(task, "queue", None):
+            opts["queue"] = task.queue
+        if entry.get("options"):
+            opts.update(entry["options"])
+        routed = celery_app.amqp.router.route(opts, task_name)
+        queue = routed["queue"].name if hasattr(routed["queue"], "name") else routed["queue"]
+        if queue not in allowed_queues:
+            unrouted.append(f"beat:{sched_name} ({task_name}) -> {queue!r}")
+    return unrouted
+
+
 def test_every_celery_task_routes_to_a_consumed_queue():
     """The Celery worker consumes only the transcoding queue; unrouted tasks land in `default` and never run."""
     aio_queues = _extract_worker_queues_from_supervisord()
@@ -619,16 +636,14 @@ def test_every_celery_task_routes_to_a_consumed_queue():
         if queue not in aio_queues:
             unrouted.append(f"{name} -> {queue!r}")
 
-    for sched_name, entry in (celery_app.conf.beat_schedule or {}).items():
-        task_name = entry["task"]
-        task = celery_app.tasks.get(task_name)
-        opts = {"queue": task.queue} if task and getattr(task, "queue", None) else {}
-        routed = celery_app.amqp.router.route(opts, task_name)
-        queue = routed["queue"].name if hasattr(routed["queue"], "name") else routed["queue"]
-        if queue not in aio_queues:
-            unrouted.append(f"beat:{sched_name} ({task_name}) -> {queue!r}")
-
+    unrouted.extend(_unrouted_beat_entries(celery_app.conf.beat_schedule or {}, aio_queues))
     assert not unrouted, f"Celery tasks routed to unconsumed queues (allowed: {sorted(aio_queues)}): {unrouted}"
+
+    # Verify Beat entry `options={"queue": "default"}` overrides are caught.
+    assert _unrouted_beat_entries(
+        {"bad": {"task": "purge_expired_trash", "options": {"queue": "default"}}},
+        aio_queues,
+    )
 
 
 # ── 5. Share-link security & schema invariants ─────────────────────────────────
@@ -648,7 +663,12 @@ def test_share_endpoints_security_invariants():
     assert share_routes, "Expected /share/{token} routes"
 
     for route in share_routes:
-        query_param_names = {p.name for p in route.dependant.query_params}
+        query_param_names = {
+            name
+            for p in route.dependant.query_params
+            for name in (p.name, getattr(p, "alias", None))
+            if name
+        }
         assert "password" not in query_param_names, (
             f"{route.methods} {route.path} accepts `password` as a query parameter; use X-Share-Password header."
         )
@@ -902,6 +922,18 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
                 "  [in-marker-comment](./ignored-marker-comment.md)",
                 "",
                 "Visible after list-marker comment: [broken](./missing-after-marker-comment.md)",
+                "",
+                "- list item with `>` line inside fence",
+                "  ```",
+                "  > [in-list-fence-gt](./ignored-list-fence-gt.md)",
+                "  ```",
+                "Visible after list fence with `>`: [broken](./missing-after-list-fence-gt.md)",
+                "",
+                "- list item with `>` line inside HTML comment",
+                "  <!--",
+                "  > [in-list-comment-gt](./ignored-list-comment-gt.md)",
+                "  -->",
+                "Visible after list comment with `>`: [broken](./missing-after-list-comment-gt.md)",
             ]
         )
         + "\n",
@@ -923,6 +955,8 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
         "README.md -> ./missing-after-list-comment.md",
         "README.md -> ./missing-after-marker-fence.md",
         "README.md -> ./missing-after-marker-comment.md",
+        "README.md -> ./missing-after-list-fence-gt.md",
+        "README.md -> ./missing-after-list-comment-gt.md",
     }
 
 

@@ -17,13 +17,26 @@ _REF_LINK_RE = re.compile(
     r"^[ \t]{0,3}(?:>[ \t]?)*\[(?!\^)[^\]]+\]:[ \t]*(?:\n[ \t]{0,3}(?:>[ \t]?)*[ \t]*)?(<[^>]+>|\S+)",
     re.MULTILINE,
 )
-_BQ_PREFIX_RE = re.compile(r"^(?:[ \t]{0,3}>[ \t]?)*")
+_SINGLE_BQ_RE = re.compile(r"^[ \t]{0,3}>[ \t]?")
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _LIST_MARKER_RE = re.compile(r"^([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)")
 _ATX_HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}(?:[ \t]|$)")
 _INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+\1")
 _HTML_COMMENT_RE = re.compile(r"(?<!\\)<!--.*?-->")
 _MD_REF_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.md)(?:#[^\s)]+)?\b")
+
+
+def _strip_bq(line: str, max_count: int | None = None) -> tuple[int, str]:
+    """Strip up to `max_count` leading blockquote markers (`>`), or all when None."""
+    depth = 0
+    pos = 0
+    while max_count is None or depth < max_count:
+        m = _SINGLE_BQ_RE.match(line, pos)
+        if not m:
+            break
+        depth += 1
+        pos = m.end()
+    return depth, line[pos:]
 
 
 def _leading_indent(s: str) -> int:
@@ -49,24 +62,16 @@ def _strip_markdown_code(text: str) -> str:
     prev_blank_or_indented = True
 
     for line in text.splitlines():
-        bq_match = _BQ_PREFIX_RE.match(line)
-        bq_prefix = bq_match.group(0) if bq_match else ""
-        bq_depth = bq_prefix.count(">")
-        rest = line[len(bq_prefix) :]
-        fence_match = _FENCE_RE.match(rest)
-
-        if bq_depth != prev_bq_depth:
-            list_indent = None
-            prev_bq_depth = bq_depth
-
-        # 1. Inside an open fenced code block: HTML comments and list markers are literal.
-        # Exiting the containing blockquote or list item closes the fence per CommonMark.
+        # 1. Inside an open fenced code block: only strip up to the fence's own
+        # opening blockquote depth so literal `>` lines inside a list-item fence
+        # are never misclassified as blockquote markers that dedent the list.
         if in_fence_char is not None:
-            exited_bq = bq_depth < in_fence_bq
+            f_bq, f_rest = _strip_bq(line, in_fence_bq)
+            exited_bq = f_bq < in_fence_bq
             exited_list = (
                 in_fence_list_indent is not None
-                and bool(rest.strip())
-                and _leading_indent(rest) < in_fence_list_indent
+                and bool(f_rest.strip())
+                and _leading_indent(f_rest) < in_fence_list_indent
             )
             if exited_bq or exited_list:
                 in_fence_char = None
@@ -76,13 +81,14 @@ def _strip_markdown_code(text: str) -> str:
                 if exited_list:
                     list_indent = None
             else:
+                f_match = _FENCE_RE.match(f_rest)
                 if (
-                    bq_depth == in_fence_bq
-                    and fence_match
-                    and _leading_indent(rest) <= in_fence_max_indent
-                    and fence_match.group(1)[0] == in_fence_char
-                    and len(fence_match.group(1)) >= in_fence_len
-                    and rest[fence_match.end() :].strip() == ""
+                    f_bq == in_fence_bq
+                    and f_match
+                    and _leading_indent(f_rest) <= in_fence_max_indent
+                    and f_match.group(1)[0] == in_fence_char
+                    and len(f_match.group(1)) >= in_fence_len
+                    and f_rest[f_match.end() :].strip() == ""
                 ):
                     in_fence_char = None
                     in_fence_len = 0
@@ -92,14 +98,15 @@ def _strip_markdown_code(text: str) -> str:
                 out_lines.append("")
                 continue
 
-        # 2. Inside a multiline HTML comment block: never interpret fences or links until
-        # `-->` or exiting the enclosing blockquote / list item (CommonMark §4.6).
+        # 2. Inside a multiline HTML comment block: strip only up to the comment's
+        # own opening blockquote depth until `-->` or exiting its container (CommonMark §4.6).
         if in_html_comment:
-            exited_comment_bq = bq_depth < in_comment_bq
+            c_bq, c_rest = _strip_bq(line, in_comment_bq)
+            exited_comment_bq = c_bq < in_comment_bq
             exited_comment_list = (
                 in_comment_list_indent is not None
-                and bool(rest.strip())
-                and _leading_indent(rest) < in_comment_list_indent
+                and bool(c_rest.strip())
+                and _leading_indent(c_rest) < in_comment_list_indent
             )
             if exited_comment_bq or exited_comment_list:
                 in_html_comment = False
@@ -108,12 +115,17 @@ def _strip_markdown_code(text: str) -> str:
                 if exited_comment_list:
                     list_indent = None
             else:
-                if "-->" in rest:
+                if "-->" in c_rest:
                     in_html_comment = False
                     in_comment_bq = 0
                     in_comment_list_indent = None
                 out_lines.append("")
                 continue
+
+        bq_depth, rest = _strip_bq(line)
+        if bq_depth != prev_bq_depth:
+            list_indent = None
+            prev_bq_depth = bq_depth
 
         if not rest.strip():
             prev_blank_or_indented = True
