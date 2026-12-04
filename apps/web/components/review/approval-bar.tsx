@@ -2,8 +2,9 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { CheckCircle2, XCircle, Clock } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { CheckCircle2, XCircle, Clock, Link2 } from 'lucide-react'
+import { cn, copyToClipboard, isSendEnter } from '@/lib/utils'
+import { useAutoGrow } from '@/hooks/use-auto-grow'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
 import { api } from '@/lib/api'
@@ -66,8 +67,18 @@ interface RejectNoteProps {
 function RejectNoteDialog({ onConfirm, onCancel, confirmLabel }: RejectNoteProps) {
   const [note, setNote] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
+  const [copied, setCopied] = React.useState(false)
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+  useAutoGrow(textareaRef, note)
+
+  React.useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(t)
+  }, [copied])
 
   async function handleConfirm() {
+    if (submitting) return
     setSubmitting(true)
     try {
       await onConfirm(note)
@@ -76,18 +87,35 @@ function RejectNoteDialog({ onConfirm, onCancel, confirmLabel }: RejectNoteProps
     }
   }
 
+  async function handleCopyLink() {
+    // Only says "Copied" when the clipboard was actually written
+    if (await copyToClipboard(window.location.href)) setCopied(true)
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div role="dialog" aria-modal="true" aria-labelledby="reject-note-title" className="w-full max-w-sm rounded border border-border bg-bg-elevated p-5">
         <h3 id="reject-note-title" className="text-sm font-semibold text-text-primary mb-3">Request changes</h3>
         <textarea
-          className="w-full resize-none rounded-md border border-border bg-bg-secondary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent min-h-[80px]"
+          ref={textareaRef}
+          // Grows with the text, then scrolls; 16px on phones so iOS doesn't zoom
+          className="block w-full resize-none overflow-y-auto rounded-md border border-border bg-bg-secondary px-3 py-2 text-[16px] leading-normal text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent min-h-[80px] max-h-[40vh] md:text-sm"
           placeholder="Anything the comments don't cover (optional)"
           value={note}
           onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            if (isSendEnter(e)) {
+              e.preventDefault()
+              void handleConfirm()
+            }
+          }}
           autoFocus
         />
-        <div className="mt-3 flex items-center justify-end gap-2">
+        <div className="mt-3 flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={() => void handleCopyLink()} className="mr-auto">
+            <Link2 className="h-3.5 w-3.5" />
+            {copied ? 'Copied' : 'Copy review link'}
+          </Button>
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={submitting}>
             Cancel
           </Button>

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApprovalBar } from '../approval-bar'
 
@@ -99,5 +99,72 @@ describe('ApprovalBar', () => {
     expect(screen.getByText('Your upload')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Request changes' })).not.toBeInTheDocument()
+  })
+})
+
+describe('RejectNoteDialog', () => {
+  const writeText = vi.fn()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.data = []
+    mocks.error = null
+    mocks.post.mockResolvedValue({})
+    mocks.mutate.mockResolvedValue(undefined)
+    writeText.mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  function openDialog() {
+    render(<ApprovalBar assetId="asset-1" versionId="version-1" currentUserId="user-1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    const dialog = screen.getByRole('dialog')
+    return { dialog, textarea: within(dialog).getByRole('textbox') }
+  }
+
+  it('copies the current page URL and shows Copied briefly', async () => {
+    vi.useFakeTimers()
+    const { dialog } = openDialog()
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Copy review link' }))
+    })
+    expect(writeText).toHaveBeenCalledWith(window.location.href)
+    expect(within(dialog).getByRole('button', { name: 'Copied' })).toBeInTheDocument()
+
+    act(() => vi.advanceTimersByTime(2000))
+    expect(within(dialog).getByRole('button', { name: 'Copy review link' })).toBeInTheDocument()
+  })
+
+  it('submits the note on desktop Enter', async () => {
+    const { textarea } = openDialog()
+    fireEvent.change(textarea, { target: { value: 'Tighten the intro' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/assets/asset-1/reject', {
+      version_id: 'version-1',
+      note: 'Tighten the intro',
+    }))
+  })
+
+  it('keeps Enter for the IME and Return as a newline on touch keyboards', () => {
+    const { textarea } = openDialog()
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })
+
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('coarse') }))
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('uses 16px text on phones so iOS Safari does not zoom', () => {
+    const { textarea } = openDialog()
+    expect(textarea).toHaveClass('text-[16px]', 'md:text-sm')
   })
 })
