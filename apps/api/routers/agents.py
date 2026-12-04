@@ -15,7 +15,7 @@ from ..database import get_db
 from ..models.user import User, UserStatus
 from ..schemas.agent import AgentResponse, AgentTokenResponse
 from ..services.agent_service import PRESETS, AgentPreset, find_agent, issue_token
-from .users import require_admin
+from ..middleware.auth import require_admin
 
 router = APIRouter(tags=["agents"])
 

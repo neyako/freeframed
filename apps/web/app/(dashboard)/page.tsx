@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { mediaAspect } from "@/lib/aspect";
 import { useHomeModeStore } from "@/stores/home-mode-store";
 import { useRouter } from "next/navigation";
+import { useMounted } from "@/hooks/use-mounted";
 import { formatAgo } from "@/lib/utils";
 import { MediaBadges } from "@/components/projects/asset-card";
 import { QuickShare } from "@/components/dashboard/quick-share";
@@ -17,15 +18,6 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import type { AssetResponse } from "@/types";
 
-
-// Time/locale-derived text must not be server-rendered: the container renders
-// in UTC while the client hydrates in the viewer's timezone, and any mismatch
-// breaks hydration (React #425) and crashes later SPA navigation.
-function useMounted(): boolean {
-  const [mounted, setMounted] = React.useState(false);
-  React.useEffect(() => setMounted(true), []);
-  return mounted;
-}
 
 interface AssetCardProps {
   asset: AssetResponse;

@@ -8,8 +8,6 @@ import { Input } from '@/components/ui/input'
 
 type WorkspaceResponse = {
   readonly name: string
-  readonly logo_dark: string | null
-  readonly logo_light: string | null
 }
 
 export function WorkspaceNameSection() {
@@ -30,12 +28,7 @@ export function WorkspaceNameSection() {
     setError('')
     try {
       const ws = await api.put<WorkspaceResponse>('/workspace', { name: trimmed })
-      // The header reads the branding store, so this renames it in place.
-      useBrandingStore.setState({
-        orgName: ws.name,
-        orgLogoDark: ws.logo_dark,
-        orgLogoLight: ws.logo_light,
-      })
+      useBrandingStore.setState({ orgName: ws.name })
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to rename workspace')
     } finally {

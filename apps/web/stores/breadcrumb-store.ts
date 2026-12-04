@@ -12,7 +12,6 @@ interface BreadcrumbStore {
   extraCrumbs: Crumb[]
   setLabel: (segment: string, label: string) => void
   setExtraCrumbs: (crumbs: Crumb[]) => void
-  clearLabels: () => void
 }
 
 export const useBreadcrumbStore = create<BreadcrumbStore>((set) => ({
@@ -21,5 +20,4 @@ export const useBreadcrumbStore = create<BreadcrumbStore>((set) => ({
   setLabel: (segment, label) =>
     set((s) => ({ labels: { ...s.labels, [segment]: label } })),
   setExtraCrumbs: (extraCrumbs) => set({ extraCrumbs }),
-  clearLabels: () => set({ labels: {}, extraCrumbs: [] }),
 }))

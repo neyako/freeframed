@@ -23,7 +23,6 @@ from .routers import (
     agents,
 )
 from .services.s3_service import ensure_bucket_exists
-from .middleware.global_rate_limit import GlobalRateLimitMiddleware
 from .middleware.setup_guard import SetupGuardMiddleware
 
 
@@ -52,12 +51,8 @@ app.add_middleware(SetupGuardMiddleware)
 # Compress JSON responses — comment lists and asset grids are large and remote
 # (WAN) reviewers feel the difference directly.
 app.add_middleware(GZipMiddleware, minimum_size=1024)
-app.add_middleware(GlobalRateLimitMiddleware)
 # add_middleware prepends, so the one added last runs first. CORS has to be
-# outermost: the limiter's 429 and the setup guard's 503 are returned without
-# reaching anything inside them, and without CORS headers a cross-origin browser
-# hides the status (and Retry-After) behind an opaque network error. It also
-# answers preflights before they count against the read limit.
+# outermost so setup-guard 503s and per-route 429s still carry CORS headers.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_cors_origins(),

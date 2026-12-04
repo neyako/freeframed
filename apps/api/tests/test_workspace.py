@@ -9,8 +9,6 @@ def test_get_workspace_returns_defaults_when_no_row(client, mock_db):
     assert resp.status_code == 200
     assert resp.json() == {
         "name": "freeframed",
-        "logo_dark": None,
-        "logo_light": None,
     }
     mock_db.add.assert_called_once()
     mock_db.commit.assert_called_once()

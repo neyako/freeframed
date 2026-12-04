@@ -26,9 +26,10 @@ branding/watermark burn-in, or Resolve integration — don't reintroduce them.
 Monorepo:
 
 - `apps/api` — FastAPI + SQLAlchemy 2 + Pydantic v2. Postgres, Redis,
-  S3/MinIO (presigned multipart uploads), Celery workers (transcode via
-  ffmpeg → HLS, email). Routers in `routers/`, business logic in `services/`,
-  Celery in `tasks/`, ORM in `models/`, Pydantic in `schemas/`.
+  S3/MinIO (presigned multipart uploads), Celery worker (transcode via
+  ffmpeg → HLS and scheduled trash cleanup), optional SMTP email. Routers in
+  `routers/`, business logic in `services/`, Celery in `tasks/`, ORM in
+  `models/`, Pydantic in `schemas/`.
 - `apps/web` — Next.js 14 App Router + React 18 + Tailwind. Zustand for
   client state, SWR for server state, hls.js for video. Components in
   `components/`, API client in `lib/api.ts`, stores in `stores/`.
@@ -123,9 +124,10 @@ Full stack: `docker compose -f docker-compose.dev.yml up --build`
 - MinIO no longer ships binaries or images; `Dockerfile.allinone` compiles it
   from a pinned source tag (`MINIO_RELEASE`). Only ever move that tag
   forward: an older MinIO must not open data a newer one wrote.
-- Celery workers consume only the `transcoding` and `email_*` queues. A new
+- The Celery worker consumes only the `transcoding` queue. A new
   task needs an explicit route in `tasks/celery_app.py`, or it lands in
-  `default` and never runs.
+  `default` and never runs. Optional SMTP emails run in `services/email_service.py`
+  on a small background thread pool (no-op when `SMTP_HOST` is unset).
 - Presigned URLs are path-style (`/<bucket>/<key>`); in the all-in-one image
   they resolve same-origin — `S3_PUBLIC_ENDPOINT` defaults to `FRONTEND_URL`
   and nginx routes the bucket path to internal MinIO. Don't reintroduce a

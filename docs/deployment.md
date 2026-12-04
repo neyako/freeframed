@@ -74,7 +74,6 @@ Common overrides from the all-in-one Dockerfile and compose file:
 | `TRANSCODE_HWACCEL` | `auto` | Hardware acceleration selection |
 | `API_WORKERS` | `4` | Gunicorn worker processes |
 | `TRANSCODING_CONCURRENCY` | `2` | Transcoding worker slots |
-| `EMAIL_CONCURRENCY` | `2` | Email worker slots |
 | `MAX_UPLOAD_BYTES` | `0` (no cap) | Largest single upload, in bytes |
 | `MINIO_ADDRESS` | `127.0.0.1:9000` | MinIO bind address inside the container |
 | `S3_PUBLIC_ENDPOINT` | `FRONTEND_URL` (same origin) | Browser-facing object-storage endpoint; set only for external S3 |
@@ -162,14 +161,16 @@ The one invariant: `FRONTEND_URL` must equal the origin users type into their
 browser, exactly — scheme, host, and port. Auth cookies, CORS, and media URLs
 all derive from it.
 
-To use external S3-compatible storage instead of the bundled MinIO, set
-`S3_PUBLIC_ENDPOINT` to the browser-reachable origin of that service:
+To use external S3-compatible storage (R2, Backblaze B2, MinIO, etc.) instead
+of the bundled MinIO, keep `S3_STORAGE='minio'` and point `S3_ENDPOINT` and
+`S3_PUBLIC_ENDPOINT` at that service (use `S3_STORAGE='s3'` only for AWS S3,
+which ignores `S3_ENDPOINT`):
 
 ```bash
 docker run -d --name freeframe \
   -p 80:80 \
   -e FRONTEND_URL='https://review.example.com' \
-  -e S3_STORAGE='s3' \
+  -e S3_STORAGE='minio' \
   -e S3_ENDPOINT='https://s3.example.com' \
   -e S3_PUBLIC_ENDPOINT='https://s3.example.com' \
   -e S3_ACCESS_KEY='replace-with-a-random-access-key' \
@@ -202,8 +203,8 @@ docker compose -f docker-compose.aio.yml pull
 docker compose -f docker-compose.aio.yml up -d
 ```
 
-Migrations run on API startup. Back up `/data` before updating and check the
-changelog for breaking changes.
+Migrations run automatically on container start via `init-app.sh`. Back up
+`/data` before updating.
 
 ### Health and Logs
 

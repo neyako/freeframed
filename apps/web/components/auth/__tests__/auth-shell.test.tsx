@@ -8,7 +8,6 @@ import { LoginForm } from '../login-form'
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   replace: vi.fn(),
-  setTokens: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => {
@@ -33,7 +32,6 @@ vi.mock('@/lib/api', () => {
 
 vi.mock('@/lib/auth', () => ({
   postLoginPath: () => '/',
-  setTokens: mocks.setTokens,
 }))
 
 const originalLocation = window.location
@@ -93,7 +91,6 @@ describe('AuthLayout', () => {
         password: 'password123',
       })
     })
-    expect(mocks.setTokens).toHaveBeenCalledWith('access-token', 'refresh-token')
     expect(mocks.replace).toHaveBeenCalledWith('/')
   })
 })

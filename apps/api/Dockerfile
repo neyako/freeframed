@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 WORKDIR /workspace
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
     && rm -rf /var/lib/apt/lists/*
@@ -15,8 +15,5 @@ RUN pip install --no-cache-dir -r /workspace/apps/api/requirements.txt
 COPY packages/transcoder /workspace/packages/transcoder
 COPY apps/api /workspace/apps/api
 COPY apps/cli /workspace/apps/cli
-
-# Stay in /workspace so imports work as packages
-WORKDIR /workspace
 
 CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

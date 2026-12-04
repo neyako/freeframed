@@ -14,47 +14,6 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
-# Magic code keys
-MAGIC_CODE_PREFIX = "magic_code:"
-MAGIC_CODE_ATTEMPTS_PREFIX = "magic_code_attempts:"
-MAX_MAGIC_CODE_ATTEMPTS = 5
-
-
-def delete_magic_code(email: str) -> None:
-    """Delete magic code from Redis."""
-    r = get_redis()
-    key = f"{MAGIC_CODE_PREFIX}{email.lower()}"
-    attempts_key = f"{MAGIC_CODE_ATTEMPTS_PREFIX}{email.lower()}"
-    r.delete(key)
-    r.delete(attempts_key)
-
-
-# Invite token keys (also in Redis for faster lookup)
-INVITE_TOKEN_PREFIX = "invite_token:"
-INVITE_TOKEN_EXPIRY_SECONDS = 7 * 24 * 60 * 60  # 7 days
-
-
-def store_invite_token(token: str, user_id: str) -> None:
-    """Store invite token -> user_id mapping in Redis."""
-    r = get_redis()
-    key = f"{INVITE_TOKEN_PREFIX}{token}"
-    r.setex(key, INVITE_TOKEN_EXPIRY_SECONDS, user_id)
-
-
-def get_user_id_from_invite_token(token: str) -> Optional[str]:
-    """Get user_id from invite token."""
-    r = get_redis()
-    key = f"{INVITE_TOKEN_PREFIX}{token}"
-    return r.get(key)
-
-
-def delete_invite_token(token: str) -> None:
-    """Delete invite token from Redis."""
-    r = get_redis()
-    key = f"{INVITE_TOKEN_PREFIX}{token}"
-    r.delete(key)
-
-
 PASSWORD_RESET_PREFIX = "pwreset:"
 PASSWORD_RESET_EXPIRY_SECONDS = 3600
 

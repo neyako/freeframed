@@ -18,6 +18,27 @@ def get_project(db: Session, project_id: uuid.UUID) -> Project | None:
     return db.query(Project).filter(Project.id == project_id, Project.deleted_at.is_(None)).first()
 
 
+def get_project_or_404(db: Session, project_id: uuid.UUID) -> Project:
+    project = get_project(db, project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    return project
+
+
+def get_asset_or_404(db: Session, asset_id: uuid.UUID) -> Asset:
+    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+    if not asset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    return asset
+
+
+def get_folder_or_404(db: Session, folder_id: uuid.UUID) -> Folder:
+    folder = db.query(Folder).filter(Folder.id == folder_id, Folder.deleted_at.is_(None)).first()
+    if not folder:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found")
+    return folder
+
+
 def _find_project_member(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> ProjectMember | None:
     return db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id, ProjectMember.user_id == user_id,

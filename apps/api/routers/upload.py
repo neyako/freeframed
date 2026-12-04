@@ -1,18 +1,17 @@
 import os
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 import uuid
 from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.user import User
 from ..models.asset import Asset, AssetVersion, MediaFile, AssetType, ProcessingStatus, FileType
-from ..models.folder import Folder
-from ..models.project import Project, ProjectRole
+from ..models.project import ProjectRole
 from ..services.s3_service import (
     create_multipart_upload, presign_upload_part,
     complete_multipart_upload, abort_multipart_upload,
 )
-from ..services.permissions import require_project_role
+from ..services.permissions import get_folder_or_404, get_project_or_404, require_project_role
 from ..services.drafts import split_draft_name, find_draft_target
 from .assets import start_version_upload
 from ..schemas.upload import (
@@ -45,18 +44,11 @@ def initiate_upload(
         raise HTTPException(status_code=400, detail=size_error)
 
     # Verify project access (editor or above)
-    project = db.query(Project).filter(Project.id == body.project_id, Project.deleted_at.is_(None)).first()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    get_project_or_404(db, body.project_id)
     require_project_role(db, body.project_id, current_user, ProjectRole.editor)
 
     if body.folder_id:
-        folder = db.query(Folder).filter(
-            Folder.id == body.folder_id,
-            Folder.deleted_at.is_(None),
-        ).first()
-        if not folder:
-            raise HTTPException(status_code=404, detail="Folder not found")
+        folder = get_folder_or_404(db, body.folder_id)
         if folder.project_id != body.project_id:
             raise HTTPException(status_code=400, detail="Folder does not belong to the specified project")
 
@@ -144,7 +136,6 @@ def presign_part(
 @router.post("/complete", response_model=CompleteUploadResponse)
 def complete_upload(
     body: CompleteUploadRequest,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -170,17 +161,11 @@ def complete_upload(
     version.processing_status = ProcessingStatus.processing
     db.commit()
 
-    # Trigger transcoding in background (task dispatched in Step 7)
-    background_tasks.add_task(_trigger_processing, version.asset_id, version.id)
-
-    return CompleteUploadResponse(status="processing", asset_id=version.asset_id, version_id=version.id)
-
-
-def _trigger_processing(asset_id: uuid.UUID, version_id: uuid.UUID):
-    """Dispatch Celery task to process the uploaded asset."""
     from ..tasks.transcode_tasks import process_asset
     from ..tasks.celery_app import send_task_safe
-    send_task_safe(process_asset, str(asset_id), str(version_id))
+    send_task_safe(process_asset, str(version.asset_id), str(version.id))
+
+    return CompleteUploadResponse(status="processing", asset_id=version.asset_id, version_id=version.id)
 
 
 @router.post("/abort", status_code=status.HTTP_204_NO_CONTENT)

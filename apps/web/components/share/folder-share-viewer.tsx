@@ -16,21 +16,29 @@ import {
   PanelRightOpen,
   ArrowLeft,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn, formatBytes } from '@/lib/utils'
 import { Wordmark } from '@/components/shared/wordmark'
 import { avatarGray } from '@/lib/avatar'
 import { clearTokens } from '@/lib/auth'
 import { useAuthStore } from '@/stores/auth-store'
 import { useBrandingStore } from '@/stores/branding-store'
+import { useReviewStore } from '@/stores/review-store'
+import { ReviewProvider, useReview, type CreateCommentPayload } from '@/components/review/review-provider'
+import { VideoPlayer } from '@/components/review/video-player'
+import { ImageViewer } from '@/components/review/image-viewer'
+import { AudioPlayer } from '@/components/review/audio-player'
+import { CommentPanel } from '@/components/review/comment-panel'
+import { CommentInput, type CommentDraft } from '@/components/review/comment-input'
+import { AnnotationOverlay } from '@/components/review/annotation-overlay'
+import { AnnotationCanvas } from '@/components/review/annotation-canvas'
+import { CutSummary } from '@/components/review/cut-summary'
 import { VersionSwitcher } from '@/components/review/version-switcher'
 import { Linkified } from '@/components/review/linkified'
 import { fetchShareStreamInfo, resolveStreamUrl } from './share-stream'
 import { ShareWatermark } from './share-watermark'
 import type { CommentWithReplies } from '@/hooks/use-comments'
-import type { CommentDraft } from '@/components/review/comment-input'
 import type {
   SharePermission,
-  ShareLinkAppearance,
   FolderShareAssetsResponse,
   FolderShareAssetItem,
   FolderShareSubfolder,
@@ -39,9 +47,7 @@ import type {
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
-
-type UseReviewHook = typeof import('@/components/review/review-provider').useReview
-type UseReviewStoreHook = typeof import('@/stores/review-store').useReviewStore
+const SHARE_GRID_COLS = 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -50,34 +56,18 @@ interface FolderShareViewerProps {
   shareSession?: string | null
   folderName: string
   title: string
-  description: string | null
   createdByName?: string | null
   viewerName?: string | null
   permission: SharePermission
   allowDownload: boolean
-  showVersions: boolean
-  appearance: ShareLinkAppearance
   /** Watermark fallback text (viewer identity or link title); null = off */
   watermark: string | null
-  onAssetClick?: (assetId: string) => void
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatFileSize(bytes: number | null): string {
-  if (bytes == null) return '-'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} kB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
+  return bytes == null ? '-' : formatBytes(bytes)
 }
 
 function formatShortDate(dateStr: string): string {
@@ -246,23 +236,7 @@ function SubfolderCard({ subfolder, onClick }: SubfolderCardProps) {
   )
 }
 
-// ─── List row thumbnail with error fallback ───────────────────────────────────
-
-function ListRowThumb({ asset, TypeIcon }: { asset: FolderShareAssetItem; TypeIcon: React.ElementType }) {
-  const [imgError, setImgError] = React.useState(false)
-  return (
-    <div className="h-14 w-14 shrink-0 rounded-md overflow-hidden bg-bg-tertiary flex items-center justify-center">
-      {asset.thumbnail_url && !imgError ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={asset.thumbnail_url} alt={asset.name} className="h-full w-full object-cover" onError={() => setImgError(true)} />
-      ) : (
-        <TypeIcon className="h-6 w-6 text-text-tertiary/60" />
-      )}
-    </div>
-  )
-}
-
-// ─── Asset Grid Card (Frame.io style) ────────────────────────────────────────
+// ─── Asset Grid Card ─────────────────────────────────────────────────────────
 
 interface AssetGridCardProps {
   asset: FolderShareAssetItem
@@ -272,12 +246,9 @@ interface AssetGridCardProps {
   isSelected: boolean
   onSelect: (asset: FolderShareAssetItem) => void
   onOpen: (asset: FolderShareAssetItem) => void
-  aspectClass?: string
-  thumbnailScale?: 'fit' | 'fill'
-  showCardInfo?: boolean
 }
 
-function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, onSelect, onOpen, aspectClass = 'aspect-[16/10]', thumbnailScale = 'fill', showCardInfo = true }: AssetGridCardProps) {
+function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, onSelect, onOpen }: AssetGridCardProps) {
   const TypeIcon = getAssetTypeIcon(asset.asset_type)
   const [imgError, setImgError] = React.useState(false)
 
@@ -294,13 +265,13 @@ function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, 
       onDoubleClick={() => onOpen(asset)}
     >
       {/* Thumbnail */}
-      <div className={cn('w-full relative overflow-hidden bg-bg-tertiary', aspectClass)}>
+      <div className="aspect-[16/10] w-full relative overflow-hidden bg-bg-tertiary">
         {asset.thumbnail_url && !imgError ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={asset.thumbnail_url}
             alt={asset.name}
-            className={cn('h-full w-full transition-transform duration-200 group-hover:scale-[1.02]', thumbnailScale === 'fill' ? 'object-cover' : 'object-contain')}
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
             onError={() => setImgError(true)}
           />
         ) : (
@@ -344,16 +315,14 @@ function AssetGridCard({ asset, allowDownload, token, shareSession, isSelected, 
       </div>
 
       {/* Info — name, author, date */}
-      {showCardInfo && (
-        <div className="px-3 py-2.5">
-          <p className="text-sm font-medium text-text-primary line-clamp-1">{asset.name}</p>
-          <p className="text-xs text-text-tertiary mt-0.5 truncate">
-            {asset.created_by_name && <>{asset.created_by_name} &middot; </>}
-            {formatShortDate(asset.created_at)}
-            {asset.file_size != null && <> &middot; {formatFileSize(asset.file_size)}</>}
-          </p>
-        </div>
-      )}
+      <div className="px-3 py-2.5">
+        <p className="text-sm font-medium text-text-primary line-clamp-1">{asset.name}</p>
+        <p className="text-xs text-text-tertiary mt-0.5 truncate">
+          {asset.created_by_name && <>{asset.created_by_name} &middot; </>}
+          {formatShortDate(asset.created_at)}
+          {asset.file_size != null && <> &middot; {formatFileSize(asset.file_size)}</>}
+        </p>
+      </div>
     </div>
   )
 }
@@ -469,10 +438,9 @@ interface ShareCommentListProps {
   comments: GuestComment[]
   loading: boolean
   canComment: boolean
-  onReply?: (commentId: string) => void
 }
 
-function ShareCommentList({ comments, loading, canComment, onReply }: ShareCommentListProps) {
+function ShareCommentList({ comments, loading, canComment }: ShareCommentListProps) {
   if (loading) {
     return (
       <p className="px-4 py-6"><span className="text-[13px] text-text-tertiary">Loading…</span></p>
@@ -512,11 +480,6 @@ function ShareCommentList({ comments, loading, canComment, onReply }: ShareComme
                   <span className="inline-flex items-center gap-1 mt-1 text-[11px] text-text-secondary font-mono tabular-nums">
                     {Math.floor(comment.timecode_start / 60)}:{String(Math.floor(comment.timecode_start % 60)).padStart(2, '0')}
                   </span>
-                )}
-                {canComment && onReply && (
-                  <button onClick={() => onReply(comment.id)} className="block mt-1.5 text-xs text-text-tertiary hover:text-text-primary transition-colors">
-                    Reply
-                  </button>
                 )}
               </div>
             </div>
@@ -584,99 +547,36 @@ function AssetViewer({ token, shareSession, asset, viewerName, permission, allow
   )
 }
 
-/** Lazy-imported review components to avoid circular deps */
-export function ShareReviewScreen({
-  token, shareSession, assetId, assetName, viewerName, senderName, permission, allowDownload, watermark, onBack,
-}: {
-  token: string; shareSession?: string | null; assetId: string; assetName: string; viewerName?: string | null; senderName?: string | null; permission: SharePermission; allowDownload: boolean; watermark: string | null; onBack?: () => void
-}) {
-  const [ReviewProvider, setProvider] = React.useState<any>(null)
-  const [VideoPlayer, setVideoPlayer] = React.useState<any>(null)
-  const [ImageViewer, setImageViewer] = React.useState<any>(null)
-  const [AudioPlayer, setAudioPlayer] = React.useState<any>(null)
-  const [CommentPanel, setCommentPanel] = React.useState<any>(null)
-  const [CommentInput, setCommentInput] = React.useState<any>(null)
-  const [useReviewHook, setUseReviewHook] = React.useState<UseReviewHook | null>(null)
-  const [useReviewStoreHook, setUseReviewStoreHook] = React.useState<UseReviewStoreHook | null>(null)
-  const [loaded, setLoaded] = React.useState(false)
+interface ShareReviewScreenProps {
+  token: string
+  shareSession?: string | null
+  assetId: string
+  assetName: string
+  viewerName?: string | null
+  senderName?: string | null
+  permission: SharePermission
+  allowDownload: boolean
+  watermark: string | null
+  onBack?: () => void
+}
 
-  React.useEffect(() => {
-    // Dynamic import to avoid SSR issues
-    Promise.all([
-      import('@/components/review/review-provider'),
-      import('@/components/review/video-player'),
-      import('@/components/review/image-viewer'),
-      import('@/components/review/audio-player'),
-      import('@/components/review/comment-panel'),
-      import('@/components/review/comment-input'),
-      import('@/stores/review-store'),
-    ]).then(([provider, video, image, audio, comments, input, reviewStore]) => {
-      setProvider(() => provider.ReviewProvider)
-      setVideoPlayer(() => video.VideoPlayer)
-      setImageViewer(() => image.ImageViewer)
-      setAudioPlayer(() => audio.AudioPlayer)
-      setCommentPanel(() => comments.CommentPanel)
-      setCommentInput(() => input.CommentInput)
-      setUseReviewHook(() => provider.useReview)
-      setUseReviewStoreHook(() => reviewStore.useReviewStore)
-      setLoaded(true)
-    })
-  }, [])
-
-  if (!loaded || !ReviewProvider || !useReviewHook || !useReviewStoreHook) {
-    return <div className="flex items-center justify-center h-dvh bg-bg-primary"><span className="text-[13px] text-text-tertiary">Loading…</span></div>
-  }
-
+export function ShareReviewScreen(props: ShareReviewScreenProps) {
   return (
-    <ReviewProvider assetId={assetId} shareToken={token} shareSession={shareSession}>
-      <ShareReviewInner
-        token={token}
-        shareSession={shareSession}
-        assetName={assetName}
-        viewerName={viewerName}
-        senderName={senderName}
-        permission={permission}
-        allowDownload={allowDownload}
-        watermark={watermark}
-        onBack={onBack}
-        VideoPlayer={VideoPlayer}
-        ImageViewer={ImageViewer}
-        AudioPlayer={AudioPlayer}
-        CommentPanel={CommentPanel}
-        CommentInput={CommentInput}
-        useReviewHook={useReviewHook}
-        useReviewStoreHook={useReviewStoreHook}
-      />
+    <ReviewProvider assetId={props.assetId} shareToken={props.token} shareSession={props.shareSession}>
+      <ShareReviewInner {...props} />
     </ReviewProvider>
   )
 }
 
 function ShareReviewInner({
   token, shareSession, assetName, viewerName, senderName, permission, allowDownload, watermark, onBack,
-  VideoPlayer, ImageViewer, AudioPlayer, CommentPanel, CommentInput,
-  useReviewHook, useReviewStoreHook,
-}: any) {
-  const { asset, versions, isLoading, comments, refetchComments, addComment } = useReviewHook()
-  const { currentVersion, isDrawingMode, focusedCommentId } = useReviewStoreHook()
+}: ShareReviewScreenProps) {
+  const { asset, versions, isLoading, comments, refetchComments, addComment } = useReview()
+  const { currentVersion, isDrawingMode, focusedCommentId } = useReviewStore()
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
-  const [AnnotationOverlay, setAnnotationOverlay] = React.useState<any>(null)
-  const [AnnotationCanvas, setAnnotationCanvas] = React.useState<any>(null)
-  const [CutSummary, setCutSummary] = React.useState<any>(null)
   const autoOpenedRef = React.useRef(false)
-
-  React.useEffect(() => {
-    Promise.all([
-      import('@/components/review/annotation-overlay'),
-      import('@/components/review/annotation-canvas'),
-      import('@/components/review/cut-summary'),
-    ]).then(([overlayMod, canvasMod, cutMod]) => {
-      setAnnotationOverlay(() => overlayMod.AnnotationOverlay)
-      setAnnotationCanvas(() => canvasMod.AnnotationCanvas)
-      setCutSummary(() => cutMod.CutSummary)
-    })
-  }, [])
   // Guests see the same after-cut runtime as the owner (read-only: no target picker)
-  const runtime = currentVersion?.files?.find((f: { duration_seconds?: number | null }) => f.duration_seconds)?.duration_seconds ?? null
+  const runtime = currentVersion?.files?.find((f) => f.duration_seconds)?.duration_seconds ?? null
 
   const canComment = permission === 'comment'
   const versionReady = currentVersion?.processing_status === 'ready'
@@ -794,7 +694,7 @@ function ShareReviewInner({
   }, [findComment, guestIdentity, mutationQuery, refetchComments, shareSession, token])
 
   const submitComment = React.useCallback(async (body: string, timecodeStart?: number, timecodeEnd?: number, annotationData?: Record<string, unknown>, parentId?: string) => {
-    const payload: Record<string, unknown> = { body }
+    const payload: CreateCommentPayload = { body }
     if (parentId) payload.parent_id = parentId
     if (currentVersion?.id) payload.version_id = currentVersion.id
     if (timecodeStart != null) payload.timecode_start = timecodeStart
@@ -872,7 +772,7 @@ function ShareReviewInner({
       <div className="flex flex-col md:flex-row flex-1 overflow-hidden min-h-0">
         {/* Media viewer — reuses project components */}
         <div className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0">
-          {asset.asset_type === 'video' && versionReady && VideoPlayer && streamInfo ? (
+          {asset.asset_type === 'video' && versionReady && streamInfo ? (
             <VideoPlayer
               assetId={asset.id}
               key={streamInfo.url}
@@ -883,26 +783,26 @@ function ShareReviewInner({
               onDownload={allowDownload ? () => handleDownload(token, asset.id, shareSession, currentVersion?.id) : undefined}
               overlay={
                 <>
-                  {AnnotationOverlay && <AnnotationOverlay key={focusedCommentId ?? 'none'} />}
-                  {isDrawingMode && AnnotationCanvas && <AnnotationCanvas />}
+                  <AnnotationOverlay key={focusedCommentId ?? 'none'} />
+                  {isDrawingMode && <AnnotationCanvas />}
                   {watermarkOverlay}
                 </>
               }
             />
-          ) : asset.asset_type === 'audio' && versionReady && AudioPlayer ? (
+          ) : asset.asset_type === 'audio' && versionReady ? (
             <div className="relative flex-1 flex flex-col">
               <AudioPlayer asset={asset} version={currentVersion} comments={comments} className="flex-1" />
               {watermarkOverlay}
             </div>
-          ) : asset.asset_type === 'image' && versionReady && ImageViewer ? (
+          ) : asset.asset_type === 'image' && versionReady ? (
             <div className="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
               <ImageViewer
                 asset={asset}
                 version={currentVersion}
                 annotationCanvas={
                   <>
-                    {AnnotationOverlay && <AnnotationOverlay key={focusedCommentId ?? 'none'} />}
-                    {isDrawingMode && AnnotationCanvas && <AnnotationCanvas />}
+                    <AnnotationOverlay key={focusedCommentId ?? 'none'} />
+                    {isDrawingMode && <AnnotationCanvas />}
                   </>
                 }
               />
@@ -939,38 +839,34 @@ function ShareReviewInner({
             >
               <span className="h-1 w-8 rounded-full bg-border-strong" />
             </button>
-            {CommentPanel && (
-              <>
-                <div className={cn("flex-1 flex flex-col min-h-0 overflow-hidden", isDrawingMode && "hidden md:flex")}>
-                  {CutSummary && runtime !== null && asset.asset_type === 'video' && (
-                    <CutSummary comments={comments} duration={runtime} target={null} />
-                  )}
-                  <CommentPanel
-                    comments={comments}
-                    currentUserId={currentUserId}
-                    mutationQuery={mutationQuery}
-                    ownGuestCommentIds={ownGuestCommentIds}
-                    onDelete={handleDeleteComment}
-                    onReply={() => {}}
-                    onSubmitReply={canComment ? async (parentId: string, body: string) => {
-                      await ensureGuestIdentity()
-                      await submitComment(body, undefined, undefined, undefined, parentId)
-                    } : undefined}
-                  />
-                </div>
-                {canComment && CommentInput && (
-                  <CommentInput
-                    assetId={asset.id}
-                    projectId=""
-                    assetType={asset.asset_type}
-                    visibilityLocked
-                    onSubmit={async ({ body, timecodeStart, timecodeEnd, annotation: annotationData }: CommentDraft) => {
-                      await ensureGuestIdentity()
-                      await submitComment(body, timecodeStart, timecodeEnd, annotationData)
-                    }}
-                  />
-                )}
-              </>
+            <div className={cn("flex-1 flex flex-col min-h-0 overflow-hidden", isDrawingMode && "hidden md:flex")}>
+              {runtime !== null && asset.asset_type === 'video' && (
+                <CutSummary comments={comments} duration={runtime} target={null} />
+              )}
+              <CommentPanel
+                comments={comments}
+                currentUserId={currentUserId}
+                mutationQuery={mutationQuery}
+                ownGuestCommentIds={ownGuestCommentIds}
+                onDelete={handleDeleteComment}
+                onReply={() => {}}
+                onSubmitReply={canComment ? async (parentId: string, body: string) => {
+                  await ensureGuestIdentity()
+                  await submitComment(body, undefined, undefined, undefined, parentId)
+                } : undefined}
+              />
+            </div>
+            {canComment && (
+              <CommentInput
+                assetId={asset.id}
+                projectId=""
+                assetType={asset.asset_type}
+                visibilityLocked
+                onSubmit={async ({ body, timecodeStart, timecodeEnd, annotation: annotationData }: CommentDraft) => {
+                  await ensureGuestIdentity()
+                  await submitComment(body, timecodeStart, timecodeEnd, annotationData)
+                }}
+              />
             )}
           </div>
         )}
@@ -1047,15 +943,11 @@ export function FolderShareViewer({
   shareSession,
   folderName,
   title,
-  description,
   createdByName,
   viewerName,
   permission,
   allowDownload,
-  showVersions: _showVersions,
-  appearance,
   watermark,
-  onAssetClick,
 }: FolderShareViewerProps) {
   // Build share_session query param for all API calls
   const sessionParam = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
@@ -1103,81 +995,13 @@ export function FolderShareViewer({
   const [loadingMore, setLoadingMore] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
-  const accentColor = appearance.accent_color
-  const isDark = appearance.theme !== 'light'
-  const cardSize = appearance.card_size ?? 'm'
-  const aspectRatio = appearance.aspect_ratio ?? 'landscape'
-  const thumbnailScale = appearance.thumbnail_scale ?? 'fill'
-  const showCardInfo = appearance.show_card_info !== false
-  const isGridLayout = appearance.layout !== 'list'
   const perPage = 24
-
-  // Grid column classes based on card_size
-  const gridCols = cardSize === 's'
-    ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7'
-    : cardSize === 'l'
-    ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
-    : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
-
-  // Aspect ratio class
-  const aspectClass = aspectRatio === 'square'
-    ? 'aspect-square'
-    : aspectRatio === 'portrait'
-    ? 'aspect-[3/4]'
-    : 'aspect-[16/10]'
-
-  // Apply share link theme (overrides user's global theme on the share page)
-  React.useEffect(() => {
-    const theme = isDark ? 'dark' : 'light'
-    document.documentElement.setAttribute('data-theme', theme)
-    return () => {
-      // Restore user's theme when leaving share page
-      try {
-        const stored = JSON.parse(localStorage.getItem('ff-theme') || '{}')
-        const userTheme = stored?.state?.theme || 'dark'
-        const resolved = userTheme === 'system'
-          ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-          : userTheme
-        document.documentElement.setAttribute('data-theme', resolved)
-      } catch {
-        document.documentElement.setAttribute('data-theme', 'dark')
-      }
-    }
-  }, [isDark])
-
-  React.useEffect(() => {
-    const styleId = 'ff-share-accent'
-    if (!accentColor) {
-      document.getElementById(styleId)?.remove()
-      return
-    }
-    let el = document.getElementById(styleId) as HTMLStyleElement | null
-    if (!el) {
-      el = document.createElement('style')
-      el.id = styleId
-      document.head.appendChild(el)
-    }
-    el.textContent = `:root { --accent: ${accentColor} !important; }`
-    return () => {
-      document.getElementById(styleId)?.remove()
-    }
-  }, [accentColor])
-
-  // Whether clicking opens viewer
-  const openInViewer = appearance.open_in_viewer !== false
 
   // Compute total size of assets
   const totalAssetSize = React.useMemo(() => {
     const sum = assets.reduce((acc, a) => acc + (a.file_size ?? 0), 0)
     return sum > 0 ? formatFileSize(sum) : null
   }, [assets])
-
-  // Compute total size of subfolders (approximate from asset sizes)
-  const totalFolderSize = React.useMemo(() => {
-    // We don't have individual subfolder sizes from the API,
-    // just show item count info instead
-    return null
-  }, [])
 
   // Fetch assets for current folder/page
   React.useEffect(() => {
@@ -1251,20 +1075,14 @@ export function FolderShareViewer({
     setSearchQuery('')
   }
 
-  // Client-side search filter + sort
-  const sortBy = appearance.sort_by ?? 'created_at'
+  // Client-side search filter + newest-first sort
   const filteredAssets = React.useMemo(() => {
     const list = searchQuery.trim()
       ? assets.filter((a) => a.name.toLowerCase().includes(searchQuery.toLowerCase().trim()))
       : [...assets]
-    list.sort((a, b) => {
-      if (sortBy === 'name') return a.name.localeCompare(b.name)
-      if (sortBy === 'file_size') return (b.file_size ?? 0) - (a.file_size ?? 0)
-      // default: created_at desc
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    })
+    list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
     return list
-  }, [assets, searchQuery, sortBy])
+  }, [assets, searchQuery])
 
   const filteredSubfolders = searchQuery.trim()
     ? subfolders.filter((f) => f.name.toLowerCase().includes(searchQuery.toLowerCase().trim()))
@@ -1460,12 +1278,12 @@ export function FolderShareViewer({
                     <SectionHeader
                       label={filteredSubfolders.length === 1 ? 'Folder' : 'Folders'}
                       count={filteredSubfolders.length}
-                      totalSize={totalFolderSize}
+                      totalSize={null}
                       expanded={foldersExpanded}
                       onToggle={() => setFoldersExpanded((v) => !v)}
                     />
                     {foldersExpanded && (
-                      <div className={cn('grid gap-3 mt-2', gridCols)}>
+                      <div className={cn('grid gap-3 mt-2', SHARE_GRID_COLS)}>
                         {filteredSubfolders.map((subfolder) => (
                           <SubfolderCard
                             key={subfolder.id}
@@ -1491,86 +1309,23 @@ export function FolderShareViewer({
 
                     {assetsExpanded && (
                       <>
-                        {isGridLayout ? (
-                          <div className={cn('grid gap-3 mt-2', gridCols)}>
-                            {filteredAssets.map((asset) => (
-                              <AssetGridCard
-                                key={asset.id}
-                                asset={asset}
-                                allowDownload={allowDownload}
-                                token={token}
-                                shareSession={shareSession}
-                                isSelected={selectedAsset?.id === asset.id}
-                                onSelect={(a) => {
-                                  if (isTouch && openInViewer) setViewingAsset(a)
-                                  else setSelectedAsset(a)
-                                }}
-                                onOpen={openInViewer ? setViewingAsset : () => {}}
-                                aspectClass={aspectClass}
-                                thumbnailScale={thumbnailScale}
-                                showCardInfo={showCardInfo}
-                              />
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="mt-2 rounded-lg border border-border overflow-hidden">
-                            {/* Column headers */}
-                            <div className="flex items-center gap-4 px-1 py-2 border-b border-border text-[12px] text-text-tertiary">
-                              <div className="h-14 w-14 shrink-0" />
-                              <div className="flex-1 min-w-0">Name</div>
-                              <div className="hidden sm:block w-24 text-right shrink-0">Size</div>
-                              <div className="hidden sm:block w-28 shrink-0">Date</div>
-                              {allowDownload && <div className="w-7 shrink-0" />}
-                            </div>
-                            {filteredAssets.map((asset, i) => {
-                              const TypeIcon = getAssetTypeIcon(asset.asset_type)
-                              return (
-                                <div
-                                  key={asset.id}
-                                  className={cn(
-                                    'group flex items-center gap-4 py-2 px-1 cursor-pointer transition-colors hover:bg-bg-hover',
-                                    selectedAsset?.id === asset.id && 'bg-accent/5',
-                                    i !== filteredAssets.length - 1 && 'border-b border-border',
-                                  )}
-                                  onClick={() => {
-                                    if (isTouch && openInViewer) setViewingAsset(asset)
-                                    else setSelectedAsset(asset)
-                                  }}
-                                  onDoubleClick={() => openInViewer && setViewingAsset(asset)}
-                                >
-                                  {/* Square thumbnail */}
-                                  <ListRowThumb asset={asset} TypeIcon={TypeIcon} />
-                                  {/* Name + meta */}
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-medium text-text-primary truncate leading-snug">{asset.name}</p>
-                                    <p className="text-xs text-text-tertiary mt-0.5 truncate">
-                                      {asset.created_by_name && <>{asset.created_by_name} &middot; </>}
-                                      {formatShortDate(asset.created_at)}
-                                    </p>
-                                  </div>
-                                  {/* File size */}
-                                  <span className="hidden sm:block w-24 text-right text-sm text-text-tertiary tabular-nums shrink-0">
-                                    {asset.file_size != null ? formatFileSize(asset.file_size) : '-'}
-                                  </span>
-                                  {/* Date */}
-                                  <span className="hidden sm:block w-28 text-xs text-text-tertiary shrink-0">
-                                    {formatDate(asset.created_at)}
-                                  </span>
-                                  {/* Download */}
-                                  {allowDownload && (
-                                    <button
-                                      className="w-7 shrink-0 flex items-center justify-center h-7 rounded text-text-tertiary opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-text-primary transition-all"
-                                      onClick={(e) => { e.stopPropagation(); handleDownload(token, asset.id, shareSession) }}
-                                      title="Download"
-                                    >
-                                      <Download className="h-4 w-4" />
-                                    </button>
-                                  )}
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
+                        <div className={cn('grid gap-3 mt-2', SHARE_GRID_COLS)}>
+                          {filteredAssets.map((asset) => (
+                            <AssetGridCard
+                              key={asset.id}
+                              asset={asset}
+                              allowDownload={allowDownload}
+                              token={token}
+                              shareSession={shareSession}
+                              isSelected={selectedAsset?.id === asset.id}
+                              onSelect={(a) => {
+                                if (isTouch) setViewingAsset(a)
+                                else setSelectedAsset(a)
+                              }}
+                              onOpen={setViewingAsset}
+                            />
+                          ))}
+                        </div>
 
                         {/* Load more */}
                         {hasMore && (

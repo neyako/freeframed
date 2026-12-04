@@ -30,19 +30,13 @@ describe('sortAssets', () => {
     expect(names(sortAssets(list, 'date', 'desc'))).toEqual(['new', 'mid', 'old'])
   })
 
-  it('sorts by review status in pipeline order', () => {
+  it('sorts by media type and never mutates its input', () => {
     const list = [
-      asset('done', { status: 'approved' }),
-      asset('waiting', { status: 'in_review' }),
-      asset('wip', { status: 'draft' }),
+      asset('clip', { asset_type: 'video' }),
+      asset('still', { asset_type: 'image' }),
+      asset('track', { asset_type: 'audio' }),
     ]
-    expect(names(sortAssets(list, 'status', 'asc'))).toEqual(['waiting', 'wip', 'done'])
-  })
-
-  it('keeps the API order for custom, and never mutates its input', () => {
-    const list = [asset('b'), asset('a')]
-    expect(names(sortAssets(list, 'custom', 'asc'))).toEqual(['b', 'a'])
-    sortAssets(list, 'name', 'asc')
-    expect(names(list)).toEqual(['b', 'a'])
+    expect(names(sortAssets(list, 'type', 'asc'))).toEqual(['track', 'still', 'clip'])
+    expect(names(list)).toEqual(['clip', 'still', 'track'])
   })
 })

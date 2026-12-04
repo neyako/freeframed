@@ -33,7 +33,7 @@ def test_internal_approval_requires_active_membership_and_validates_version_scop
     version = _add_version(db, asset)
     foreign_version = _add_version(db, foreign)
     db.commit()
-    monkeypatch.setattr(approvals, "send_task_safe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(approvals, "send_approval_email", lambda *args, **kwargs: None)
 
     created = approvals.approve_asset(asset.id, ApprovalCreate(version_id=version.id), db, editor)
     assert created.user_id == editor.id
@@ -74,7 +74,7 @@ def test_every_internal_approval_route_rejects_invalid_version_without_writes(
     else:
         invalid_version_id = uuid.uuid4()
     db.commit()
-    monkeypatch.setattr(approvals, "send_task_safe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(approvals, "send_approval_email", lambda *args, **kwargs: None)
     before = db.query(Approval).count()
 
     with pytest.raises(HTTPException) as exc_info:
@@ -114,7 +114,7 @@ def test_concurrent_internal_approval_upserts_one_row(
     asset = _add_asset(db, project.id, owner.id)
     version = _add_version(db, asset)
     db.commit()
-    monkeypatch.setattr(approvals, "send_task_safe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(approvals, "send_approval_email", lambda *args, **kwargs: None)
     session_factory = sessionmaker(bind=migrated_engine)
     route_start_gate = Barrier(2, timeout=1)
     vulnerable_read_gate = Barrier(2, timeout=1)

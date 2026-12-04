@@ -4,7 +4,7 @@ import { persist } from 'zustand/middleware'
 export type ViewLayout = 'grid' | 'list'
 export type CardSize = 'S' | 'M' | 'L'
 export type TitleLines = '1' | '2' | '3'
-export type SortKey = 'custom' | 'date' | 'name' | 'status' | 'type'
+export type SortKey = 'date' | 'name' | 'type'
 export type SortDirection = 'asc' | 'desc'
 
 interface ViewSettings {
@@ -29,7 +29,6 @@ interface ViewStore extends ViewSettings {
   setShowFileSize: (show: boolean) => void
   setShowUploader: (show: boolean) => void
   setSortKey: (key: SortKey) => void
-  setSortDirection: (dir: SortDirection) => void
   toggleSortDirection: () => void
   toggleLeftPanel: () => void
 }
@@ -56,7 +55,6 @@ export const useViewStore = create<ViewStore>()(
       setShowFileSize: (show) => set({ showFileSize: show }),
       setShowUploader: (show) => set({ showUploader: show }),
       setSortKey: (key) => set({ sortKey: key }),
-      setSortDirection: (dir) => set({ sortDirection: dir }),
       toggleSortDirection: () =>
         set((s) => ({ sortDirection: s.sortDirection === 'asc' ? 'desc' : 'asc' })),
       toggleLeftPanel: () =>

@@ -15,7 +15,6 @@ celery_app = Celery(
     include=[
         "apps.api.tasks.transcode_tasks",
         "apps.api.tasks.purge_tasks",
-        "apps.api.tasks.email_tasks",
     ],
 )
 
@@ -34,12 +33,9 @@ celery_app.conf.update(
     # forever and pins one of the four dispatch threads below. A publish is one
     # LPUSH and a worker's BRPOP waits 1 s, so 5 s never fires on a live Redis.
     broker_transport_options={"socket_timeout": 5, "socket_connect_timeout": 5},
-    # Define queues
     task_queues=(
         Queue("default"),
         Queue("transcoding"),
-        Queue("email_high"),  # Magic codes, invites - immediate
-        Queue("email_low"),   # Mentions, comments - can be delayed
     ),
     task_default_queue="default",
     # Route tasks to queues
@@ -49,15 +45,6 @@ celery_app.conf.update(
         "purge_expired_trash": {"queue": "transcoding"},
         "fail_stale_versions": {"queue": "transcoding"},
         "trash_approved_assets": {"queue": "transcoding"},
-        "apps.api.tasks.email_tasks.send_invite_email": {"queue": "email_high"},
-        "apps.api.tasks.email_tasks.send_mention_email": {"queue": "email_low"},
-        "apps.api.tasks.email_tasks.send_comment_email": {"queue": "email_low"},
-        "apps.api.tasks.email_tasks.send_approval_email": {"queue": "email_low"},
-        "apps.api.tasks.email_tasks.send_project_added_email": {"queue": "email_low"},
-    },
-    # Rate limiting for email queues (SES limits)
-    task_annotations={
-        "apps.api.tasks.email_tasks.*": {"rate_limit": "10/s"},  # 10 emails per second
     },
 )
 

@@ -1,23 +1,19 @@
 "use client";
 
 import * as React from "react";
-import { Link2 } from "lucide-react";
+import { ChevronDown, Link2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
 import { dateInputValue, endOfDayISO } from "@/lib/utils";
-import type { SharePermission } from "@/types";
-import {
-  ControlRow,
-  CopyButton,
-  SwitchControl,
-} from "./share-link-control-primitives";
+import type { SharePermission, ShareVisibility } from "@/types";
+import { ControlRow, CopyButton } from "./share-link-control-primitives";
 import type {
   ManagedShareLink,
   ShareLinkCandidate,
   ShareLinkPatch,
 } from "./share-targets";
-import { VisibilitySelect } from "./share-visibility-select";
 
 const SHARE_PERMISSION_OPTIONS = [
   { value: "view", label: "View" },
@@ -118,20 +114,31 @@ export function LinkControls({
       </ControlRow>
 
       <ControlRow label="Visibility">
-        <VisibilitySelect
-          value={visibility}
-          onChange={(nextVisibility) => onPatch({ visibility: nextVisibility })}
-          disabled={saving}
-        />
+        <div className="relative">
+          <select
+            aria-label="Visibility"
+            value={visibility}
+            disabled={saving}
+            onChange={(event) =>
+              onPatch({ visibility: event.target.value as ShareVisibility })
+            }
+            className="h-9 cursor-pointer appearance-none rounded border border-border-strong bg-bg-primary pl-3 pr-8 text-[13px] text-text-primary outline-none transition-colors hover:bg-bg-hover focus:border-accent disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <option value="public" className="bg-bg-elevated">Anyone with the link</option>
+            <option value="secure" className="bg-bg-elevated">Signed-in users only</option>
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary" />
+        </div>
       </ControlRow>
 
       {/* Watermarked links never allow downloads (the API rejects the combo). */}
       <ControlRow label="Allow download">
-        <SwitchControl
-          label="Allow download"
+        <Switch
+          aria-label="Allow download"
+          size="sm"
           checked={link.allow_download}
           disabled={saving || Boolean(link.show_watermark)}
-          onChange={(allowDownload) => onPatch({ allow_download: allowDownload })}
+          onCheckedChange={(allowDownload) => onPatch({ allow_download: allowDownload })}
         />
       </ControlRow>
 
@@ -155,20 +162,22 @@ export function LinkControls({
           ) : null
         }
       >
-        <SwitchControl
-          label="Passphrase"
+        <Switch
+          aria-label="Passphrase"
+          size="sm"
           checked={passphraseEnabled}
           disabled={saving}
-          onChange={handlePassphraseToggle}
+          onCheckedChange={handlePassphraseToggle}
         />
       </ControlRow>
 
       <ControlRow label="Watermark">
-        <SwitchControl
-          label="Watermark"
+        <Switch
+          aria-label="Watermark"
+          size="sm"
           checked={Boolean(link.show_watermark)}
           disabled={saving}
-          onChange={(showWatermark) =>
+          onCheckedChange={(showWatermark) =>
             onPatch(
               showWatermark
                 ? { show_watermark: true, allow_download: false }

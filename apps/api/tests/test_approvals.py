@@ -54,9 +54,9 @@ def _configure_approval_route(monkeypatch, action, db, actor, asset, creator, ap
     module = approvals
     monkeypatch.setattr(module, "upsert_approval", lambda *args, **kwargs: approval)
     monkeypatch.setattr(module, "get_workspace_name", lambda _db: "Synthetic workspace")
-    monkeypatch.setattr(module, "send_task_safe", MagicMock())
+    monkeypatch.setattr(module, "send_approval_email", MagicMock())
     db.query.return_value.filter.return_value.first.return_value = creator
-    monkeypatch.setattr(module, "_get_asset", lambda *args: asset)
+    monkeypatch.setattr(module, "get_asset_or_404", lambda *args: asset)
     monkeypatch.setattr(module, "require_asset_access", lambda *args: None)
     monkeypatch.setattr(
         module,
@@ -154,7 +154,7 @@ def test_committed_approval_survives_dispatch_start_failure(monkeypatch, action)
     db = MagicMock()
     approval = MagicMock()
     route = _configure_approval_route(monkeypatch, action, db, actor, asset, creator, approval)
-    approvals.send_task_safe.side_effect = RuntimeError("thread start failed")
+    approvals.send_approval_email.side_effect = RuntimeError("thread start failed")
     body = ApprovalCreate(version_id=uuid.uuid4(), note="Synthetic note")
 
     result = route(asset.id, body, db, actor)
@@ -166,7 +166,7 @@ def test_committed_approval_survives_dispatch_start_failure(monkeypatch, action)
 def test_withdraw_approval_soft_deletes_callers_approval(monkeypatch) -> None:
     actor = SimpleNamespace(id=uuid.uuid4())
     asset = SimpleNamespace(id=uuid.uuid4())
-    monkeypatch.setattr(approvals, "_get_asset", lambda *args: asset)
+    monkeypatch.setattr(approvals, "get_asset_or_404", lambda *args: asset)
     monkeypatch.setattr(approvals, "require_asset_access", lambda *args: None)
     monkeypatch.setattr(approvals, "get_active_version", lambda *args: None)
     approval = SimpleNamespace(deleted_at=None)

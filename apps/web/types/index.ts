@@ -10,7 +10,7 @@ export type ProjectRole = "owner" | "editor";
 
 export type SharePermission = "view" | "comment";
 
-export type UserStatus = "active" | "deactivated" | "pending_invite" | "pending_verification";
+export type UserStatus = "active" | "deactivated" | "pending_invite";
 
 export type FileType = "image" | "audio" | "video" | "document";
 
@@ -28,7 +28,6 @@ export interface User {
   /** Non-login account an AI agent drives with an API token */
   is_agent?: boolean;
   email_verified: boolean;
-  preferences: Record<string, unknown>;
   created_at: string;
   deleted_at: string | null;
 }
@@ -46,16 +45,6 @@ export interface Project {
   storage_bytes?: number;
   member_count?: number;
   role?: ProjectRole | null;
-}
-
-export interface ProjectMember {
-  id: string;
-  project_id: string;
-  user_id: string;
-  role: ProjectRole;
-  invited_by: string | null;
-  invited_at: string | null;
-  deleted_at: string | null;
 }
 
 // ─── Asset & Media Entities ───────────────────────────────────────────────────
@@ -109,18 +98,10 @@ export interface MediaFile {
   height: number | null;
   duration_seconds: number | null;
   fps: number | null;
-  sequence_order: number | null;
   created_at: string;
 }
 
 // ─── Comments & Annotations ───────────────────────────────────────────────────
-
-export interface GuestUser {
-  id: string;
-  email: string;
-  name: string;
-  created_at: string;
-}
 
 export interface CommentAuthor {
   id: string;
@@ -164,16 +145,6 @@ export interface Annotation {
   snapshot_url?: string | null;
 }
 
-export interface CommentAttachment {
-  id: string;
-  comment_id: string;
-  file_type: FileType;
-  s3_key: string;
-  original_filename: string;
-  file_size_bytes: number;
-  created_at: string;
-}
-
 export interface CommentReaction {
   id: string;
   comment_id: string;
@@ -195,40 +166,7 @@ export interface Approval {
   deleted_at: string | null;
 }
 
-export interface ShareLinkAppearance {
-  layout: "grid" | "list"
-  theme: "dark" | "light"
-  accent_color: string | null
-  open_in_viewer: boolean
-  sort_by: "name" | "created_at" | "file_size"
-  card_size: "s" | "m" | "l"
-  aspect_ratio: "landscape" | "square" | "portrait"
-  thumbnail_scale: "fit" | "fill"
-  show_card_info: boolean
-}
-
 export type ShareVisibility = "public" | "secure";
-
-export interface ShareLink {
-  id: string;
-  asset_id: string | null;
-  folder_id: string | null;
-  token: string;
-  title: string;
-  description: string | null;
-  created_by: string;
-  expires_at: string | null;
-  permission: SharePermission;
-  allow_download: boolean;
-  is_enabled: boolean;
-  visibility: ShareVisibility;
-  show_versions: boolean;
-  show_watermark: boolean;
-  appearance: ShareLinkAppearance | null;
-  created_at: string;
-  deleted_at: string | null;
-  has_password: boolean;
-}
 
 export interface FolderShareAssetItem {
   id: string
@@ -294,24 +232,8 @@ export interface TrashResponse {
 
 // ─── API Response Wrappers ────────────────────────────────────────────────────
 
-export interface ApiError {
-  detail: string;
-  status_code: number;
-}
-
-export interface PaginatedResponse<T> {
-  items: T[];
-  total: number;
-  page: number;
-  per_page: number;
-}
-
 export interface SetupStatus {
   needs_setup: boolean;
-}
-
-export interface MagicCodeResponse {
-  message: string;
 }
 
 export interface AuthTokens {

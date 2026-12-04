@@ -9,16 +9,14 @@ import { buttonVariants } from '@/components/ui/button'
 import { menuContentClass, menuItemClass } from '@/components/ui/surface'
 
 const sortOptions: { value: SortKey; label: string }[] = [
-  { value: 'custom', label: 'Manual' },
   { value: 'date', label: 'Date' },
   { value: 'name', label: 'Name' },
-  { value: 'status', label: 'Status' },
   { value: 'type', label: 'Type' },
 ]
 
 export function SortPopover() {
   const { sortKey, setSortKey, sortDirection, toggleSortDirection } = useViewStore()
-  const activeLabel = sortOptions.find((o) => o.value === sortKey)?.label ?? 'Manual'
+  const activeLabel = sortOptions.find((o) => o.value === sortKey)?.label ?? 'Date'
 
   return (
     <Popover.Root>

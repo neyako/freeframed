@@ -161,19 +161,6 @@
   }
 }
 
-/* Respect users who ask for less motion: neutralizes the tailwindcss-animate
-   open/close animations and any transitions across the app. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
 /* Icon swap: both icons stay mounted in one grid cell; set data-state="a" | "b"
    on the wrapper to show one. Instant, no transition. */
 .t-icon-swap {

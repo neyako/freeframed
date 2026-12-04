@@ -122,18 +122,6 @@ class ShareLinkUpdate(BaseModel):
         return value
 
 
-class ShareLinkListItem(BaseModel):
-    id: uuid.UUID
-    token: str
-    title: str
-    description: Optional[str] = None
-    is_enabled: bool
-    permission: SharePermission
-    share_type: str
-    target_name: str
-    model_config = {"from_attributes": True}
-
-
 class FolderShareAssetItem(BaseModel):
     id: uuid.UUID
     name: str

@@ -1,6 +1,6 @@
 'use client'
 
-import useSWR, { mutate as globalMutate } from 'swr'
+import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { putPartWithProgress } from '@/stores/upload-store'
 import type { Comment, Annotation, CommentReaction } from '@/types'

@@ -24,7 +24,6 @@ import { useComments, uploadCommentAttachments } from '@/hooks/use-comments'
 import { api } from '@/lib/api'
 import { canGoBackInApp } from '@/lib/navigation'
 import { useUploadStore } from '@/stores/upload-store'
-import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
 import { useViewStore } from '@/stores/view-store'
 import { sortAssets } from '@/lib/sort-assets'
 import {
@@ -70,8 +69,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const { user } = useAuthStore()
   const startVersionUpload = useUploadStore((s) => s.startVersionUpload)
   const versionFileInputRef = useRef<HTMLInputElement>(null)
-  const setExtraCrumbs = useBreadcrumbStore((s) => s.setExtraCrumbs)
-  const setLabel = useBreadcrumbStore((s) => s.setLabel)
   usePageTitle(asset?.name ?? null)
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -112,37 +109,13 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const deepLinkApplied = useRef(false)
   const autoOpenedRef = useRef(false)
 
-  // Fetch folder tree to build the folder path for the breadcrumb
+  // Fetch folder tree to show the project / folder path in the viewer top bar
   const { data: folderTree } = useSWR<FolderTreeNode[]>(
     asset && project && !reviewError && !projectDenied
       ? `/projects/${projectId}/folder-tree`
       : null,
     () => api.get<FolderTreeNode[]>(`/projects/${projectId}/folder-tree`),
   )
-
-  // Set extra crumbs = [folder path..., asset name]
-  // Don't register asset UUID as a label — use extraCrumbs for correct ordering
-  useEffect(() => {
-    if (!asset?.name) return
-
-    const folderPath = asset.folder_id && folderTree
-      ? (findPath(folderTree, asset.folder_id, []) ?? [])
-      : []
-
-    setExtraCrumbs([
-      ...folderPath.map((f) => ({ label: f.name, href: `/projects/${projectId}?folder=${f.id}` })),
-      { label: asset.name }, // asset name — no href (current page)
-    ])
-  }, [asset?.id, asset?.name, asset?.folder_id, folderTree, setExtraCrumbs])
-
-  // Leaving the review screen must drop its folder/asset crumbs — the header
-  // renders extraCrumbs on every route, so stale crumbs would otherwise ghost
-  // on pages with no URL crumbs (e.g. the dashboard after clicking Back).
-  useEffect(() => () => setExtraCrumbs([]), [setExtraCrumbs])
-
-  useEffect(() => {
-    if (project?.name) setLabel(projectId, project.name)
-  }, [project?.name, projectId, setLabel])
 
   // Previous/next walks the asset's own folder in the order the project view
   // shows it, not the whole project in database order. Same key as the project

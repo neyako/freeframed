@@ -90,7 +90,7 @@ def test_admin_invite_response_retains_generated_invite_token(
             return_value="fixed-synthetic-invite-token",
         ),
         patch("apps.api.routers.users.get_workspace_name", return_value="Synthetic Workspace"),
-        patch("apps.api.routers.users.send_task_safe"),
+        patch("apps.api.routers.users.send_invite_email"),
     ):
         response = authenticated_client.post(
             "/users/invite",

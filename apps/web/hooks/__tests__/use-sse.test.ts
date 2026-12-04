@@ -2,10 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useSSE } from '../use-sse'
 
-vi.mock('@/lib/auth', () => ({
-  getAccessToken: vi.fn(() => 'test-token'),
-}))
-
 // Mock EventSource
 class MockEventSource {
   static CONNECTING = 0
@@ -66,11 +62,6 @@ describe('useSSE hook', () => {
     renderHook(() => useSSE('project-123'))
     expect(MockEventSource.instances).toHaveLength(1)
     expect(MockEventSource.instances[0].url).toContain('/events/project-123')
-  })
-
-  it('includes access token in URL query param', () => {
-    renderHook(() => useSSE('project-123'))
-    expect(MockEventSource.instances[0].url).toContain('token=test-token')
   })
 
   it('does not create EventSource when projectId is null', () => {

@@ -6,18 +6,6 @@ from botocore.client import Config
 from botocore.exceptions import ClientError
 from ..config import settings
 
-# S3 Content-Type and Cache-Control mappings
-CONTENT_TYPE_MAP = {
-    ".m3u8": ("application/vnd.apple.mpegurl", "no-cache"),
-    ".ts": ("video/mp2t", "max-age=31536000"),
-    ".jpg": ("image/jpeg", "max-age=86400"),
-    ".jpeg": ("image/jpeg", "max-age=86400"),
-    ".webp": ("image/webp", "max-age=86400"),
-    ".mp3": ("audio/mpeg", "max-age=86400"),
-    ".json": ("application/json", "max-age=86400"),
-    ".png": ("image/png", "max-age=86400"),
-}
-
 
 def _is_aws_s3() -> bool:
     """Check if using AWS S3 (vs MinIO/local). Controlled by S3_STORAGE env var."""
@@ -29,9 +17,7 @@ def get_s3_client():
     """
     Shared S3 client (built once: boto3 clients are thread-safe, and building
     one costs tens of milliseconds on every HLS manifest and upload call).
-    Auto-detects AWS vs MinIO:
-    - If access_key starts with 'AKIA' -> use AWS S3 (no endpoint_url)
-    - Otherwise -> use custom endpoint (MinIO or S3-compatible)
+    Uses AWS S3 when S3_STORAGE=s3, otherwise uses S3_ENDPOINT (MinIO/custom).
     """
     if _is_aws_s3():
         # Real AWS S3 - don't pass endpoint_url
@@ -159,12 +145,26 @@ def ensure_bucket_exists():
             pass
 
 
-def get_content_type(key: str) -> tuple[str, str]:
-    """Return (content_type, cache_control) for a given S3 key."""
-    import os
-
-    ext = os.path.splitext(key)[1].lower()
-    return CONTENT_TYPE_MAP.get(ext, ("application/octet-stream", "no-cache"))
+def generate_presigned_put_url(
+    s3_key: str,
+    content_type: str,
+    expires_in: int = 3600,
+    content_length: int | None = None,
+) -> str:
+    """Generate a presigned PUT URL for a direct single-request upload."""
+    s3 = _get_presign_client()
+    params: dict = {
+        "Bucket": settings.s3_bucket,
+        "Key": s3_key,
+        "ContentType": content_type,
+    }
+    if content_length is not None:
+        params["ContentLength"] = content_length
+    return s3.generate_presigned_url(
+        "put_object",
+        Params=params,
+        ExpiresIn=expires_in,
+    )
 
 
 def create_multipart_upload(s3_key: str, content_type: str) -> str:

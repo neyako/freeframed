@@ -475,27 +475,17 @@ export function CommentInput({
       // Grab canvas state: try live canvas first, then store, then prop
       let finalAnnotation: Record<string, unknown> | undefined = undefined;
 
+      try {
+        const json = getJSON();
+        const objects = (json as { objects?: unknown[] })?.objects;
+        if (Array.isArray(objects) && objects.length > 0) {
+          finalAnnotation = json;
+        }
+      } catch {
+        /* canvas may not exist */
+      }
       if (isDrawingMode) {
-        try {
-          const json = getJSON();
-          const objects = (json as any)?.objects;
-          if (objects && Array.isArray(objects) && objects.length > 0) {
-            finalAnnotation = json;
-          }
-        } catch {
-          /* canvas may not exist */
-        }
         exitDrawingMode();
-      } else {
-        try {
-          const json = getJSON();
-          const objects = (json as any)?.objects;
-          if (objects && Array.isArray(objects) && objects.length > 0) {
-            finalAnnotation = json;
-          }
-        } catch {
-          /* canvas may not exist */
-        }
       }
 
       if (!finalAnnotation && pendingAnnotation) {

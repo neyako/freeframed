@@ -45,7 +45,9 @@ export default function DashboardLayout({
       <main className="flex flex-1 flex-col overflow-hidden">
         {!isAssetViewer && <Header onSearchOpen={() => setCommandOpen(true)} />}
 
-        <div className="relative flex-1 overflow-y-auto">{children}</div>
+        <div className="relative flex-1 overflow-y-auto">
+          <div className="flex min-h-full flex-col">{children}</div>
+        </div>
         {!isAssetViewer && <MobileNav onSearchOpen={() => setCommandOpen(true)} />}
       </main>
 

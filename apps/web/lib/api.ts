@@ -1,4 +1,4 @@
-import { getAccessToken, refreshAccessToken } from './auth'
+import { refreshAccessToken } from './auth'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 const AUTH_ENDPOINTS = new Set(['/auth/login', '/auth/refresh', '/auth/logout'])
@@ -25,10 +25,15 @@ async function request<T>(
   body?: unknown,
   options?: RequestOptions,
 ): Promise<T> {
+  const isRawBody = body instanceof FormData || body instanceof Blob
+
   const buildHeaders = (token: string | null): Record<string, string> => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...options?.headers,
+    const headers: Record<string, string> = isRawBody
+      ? {}
+      : { 'Content-Type': 'application/json', ...options?.headers }
+    // FormData sets its own multipart boundary; a raw Blob carries its type
+    if (body instanceof Blob && body.type) {
+      headers['Content-Type'] = body.type
     }
     if (token) {
       headers['Authorization'] = `Bearer ${token}`
@@ -36,17 +41,19 @@ async function request<T>(
     return headers
   }
 
-  const execute = async (token: string | null): Promise<Response> => {
-    return fetch(`${API_URL}${path}`, {
+  const execute = (token: string | null): Promise<Response> =>
+    fetch(`${API_URL}${path}`, {
       method,
       headers: buildHeaders(token),
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: isRawBody
+        ? (body as BodyInit)
+        : body !== undefined
+          ? JSON.stringify(body)
+          : undefined,
       credentials: 'include',
     })
-  }
 
-  let token = getAccessToken()
-  let response = await execute(token)
+  let response = await execute(null)
 
   // On 401, attempt a token refresh and retry once
   if (response.status === 401 && !AUTH_ENDPOINTS.has(path)) {
@@ -66,7 +73,7 @@ async function request<T>(
         } else if (Array.isArray(errorBody.detail)) {
           // FastAPI validation errors: [{loc: [...], msg: "...", type: "..."}]
           detail = errorBody.detail
-            .map((e: { msg?: string; loc?: string[] }) => e.msg || 'Validation error')
+            .map((e: { msg?: string }) => e.msg || 'Validation error')
             .join('; ')
         } else {
           detail = JSON.stringify(errorBody.detail)
@@ -78,60 +85,15 @@ async function request<T>(
     throw new ApiError(response.status, detail)
   }
 
-  // Handle empty responses (e.g. 204 No Content, or empty body)
   if (response.status === 204 || response.headers.get('content-length') === '0') {
     return undefined as unknown as T
   }
 
   const contentType = response.headers.get('content-type')
-  if (!contentType || !contentType.includes('application/json')) {
+  if (!isRawBody && (!contentType || !contentType.includes('application/json'))) {
     return undefined as unknown as T
   }
 
-  const text = await response.text()
-  if (!text) {
-    return undefined as unknown as T
-  }
-
-  return JSON.parse(text) as T
-}
-
-async function uploadRequest<T>(path: string, body: FormData | Blob, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
-  const buildHeaders = (token: string | null): Record<string, string> => {
-    const headers: Record<string, string> = {}
-    if (token) headers['Authorization'] = `Bearer ${token}`
-    // FormData sets its own multipart boundary; a raw Blob carries its type
-    if (body instanceof Blob && body.type) headers['Content-Type'] = body.type
-    return headers
-  }
-
-  const execute = async (token: string | null): Promise<Response> => {
-    return fetch(`${API_URL}${path}`, {
-      method,
-      headers: buildHeaders(token),
-      body,
-      credentials: 'include',
-    })
-  }
-
-  let token = getAccessToken()
-  let response = await execute(token)
-
-  if (response.status === 401 && !AUTH_ENDPOINTS.has(path)) {
-    const newToken = await refreshAccessToken()
-    if (newToken) response = await execute(newToken)
-  }
-
-  if (!response.ok) {
-    let detail = response.statusText
-    try {
-      const errorBody = await response.json()
-      if (errorBody?.detail) detail = typeof errorBody.detail === 'string' ? errorBody.detail : JSON.stringify(errorBody.detail)
-    } catch {}
-    throw new ApiError(response.status, detail)
-  }
-
-  if (response.status === 204) return undefined as unknown as T
   const text = await response.text()
   return text ? (JSON.parse(text) as T) : (undefined as unknown as T)
 }
@@ -153,10 +115,9 @@ export const api = {
     request<T>('DELETE', path, undefined, options),
 
   upload: <T>(path: string, formData: FormData) =>
-    uploadRequest<T>(path, formData),
+    request<T>('POST', path, formData),
 
   /** Raw binary body (e.g. an image/jpeg Blob), sent as-is with its type */
   putBlob: <T>(path: string, blob: Blob) =>
-    uploadRequest<T>(path, blob, 'PUT'),
+    request<T>('PUT', path, blob),
 }
-

@@ -3,7 +3,6 @@ from typing import Optional
 
 @dataclass
 class TranscodeJob:
-    media_id: str
     version_id: str
     input_s3_key: str
     output_s3_prefix: str
@@ -13,7 +12,7 @@ class TranscodeJob:
 class TranscodeResult:
     success: bool
     hls_prefix: Optional[str] = None
-    thumbnail_keys: list[str] = field(default_factory=list)
+    thumbnail_key: Optional[str] = None
     error: Optional[str] = None
     duration_seconds: Optional[float] = None
     width: Optional[int] = None

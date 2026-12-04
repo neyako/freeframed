@@ -95,7 +95,6 @@ def test_management_requires_membership_and_redacts_password(db, make_project, m
     for blocked in (unrelated, foreign_owner):
         _assert_forbidden(lambda blocked=blocked: share.list_share_links(asset.id, db, blocked))
         _assert_forbidden(lambda blocked=blocked: share.list_folder_share_links(folder.id, db, blocked))
-        _assert_forbidden(lambda blocked=blocked: share.list_project_share_links(project.id, None, db, blocked))
 
     token_management_calls = (
         lambda token, actor: share.update_share_link(token, ShareLinkUpdate(title="safe"), db, actor),

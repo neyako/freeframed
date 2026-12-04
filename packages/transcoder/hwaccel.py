@@ -3,17 +3,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
 
 BACKENDS: tuple[str, ...] = ("nvenc", "qsv", "vaapi", "software")
-
-
-@dataclass(frozen=True, slots=True)
-class UnknownBackendError(Exception):
-    backend: str
-
-    def __str__(self) -> str:
-        return f"Unknown backend: {self.backend}"
 
 
 def select_backend(setting: str, encoders_text: str, has_dri: bool, has_nvidia: bool) -> str:
@@ -92,7 +83,7 @@ def _encoder_args(backend: str, index: int, quality: int) -> list[str]:
             "-preset",
             "medium",
         ]
-    raise UnknownBackendError(backend)
+    raise ValueError(f"Unknown backend: {backend}")
 
 
 def build_hls_command(

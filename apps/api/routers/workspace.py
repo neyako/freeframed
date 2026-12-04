@@ -1,13 +1,13 @@
 import shutil
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
-from ..middleware.auth import get_current_user
+from ..middleware.auth import get_current_user, require_admin
 from ..models.asset import Asset, AssetVersion, MediaFile
 from ..models.user import User
 from ..schemas.workspace import WorkspaceRename, WorkspaceResponse
@@ -31,11 +31,9 @@ def get_workspace(db: Session = Depends(get_db)):
 def rename_workspace(
     body: WorkspaceRename,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    _: User = Depends(require_admin),
 ):
     """Rename the workspace. Owner (superadmin) only."""
-    if not current_user.is_superadmin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the workspace owner can rename it")
     workspace = get_workspace_settings(db)
     workspace.name = body.name
     db.commit()

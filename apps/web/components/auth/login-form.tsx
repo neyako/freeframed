@@ -3,10 +3,9 @@
 import { useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { api, ApiError } from '@/lib/api'
-import { postLoginPath, setTokens } from '@/lib/auth'
+import { postLoginPath } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { AuthTokens } from '@/types'
 
 export function LoginForm() {
   const [loading, setLoading] = useState(false)
@@ -25,11 +24,10 @@ export function LoginForm() {
 
     setLoading(true)
     try {
-      const res = await api.post<AuthTokens>('/auth/login', {
+      await api.post('/auth/login', {
         email: classicEmail,
         password: classicPassword,
       })
-      setTokens(res.access_token, res.refresh_token)
       // Full navigation so middleware and the dashboard start from the fresh
       // session cookies instead of any client router state from before sign-in
       window.location.replace(postLoginPath())

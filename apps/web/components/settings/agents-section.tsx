@@ -4,7 +4,7 @@ import * as React from 'react'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { agentSetupPrompt, type AgentInfo } from '@/lib/agent-setup'
-import { formatRelativeTime } from '@/lib/utils'
+import { copyToClipboard, formatRelativeTime } from '@/lib/utils'
 import { Avatar } from '@/components/shared/avatar'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -65,8 +65,9 @@ export function AgentsSection() {
 
   async function copySetup() {
     if (!setup) return
-    await navigator.clipboard.writeText(setup.prompt)
-    setCopied(true)
+    if (await copyToClipboard(setup.prompt)) {
+      setCopied(true)
+    }
   }
 
   return (

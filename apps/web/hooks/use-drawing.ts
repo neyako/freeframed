@@ -13,7 +13,6 @@ export interface UseDrawingReturn {
   clear: () => void
   undo: () => void
   getJSON: () => Record<string, unknown>
-  loadJSON: (json: Record<string, unknown>) => void
 }
 
 const MAX_HISTORY = 20
@@ -25,7 +24,7 @@ let sharedHistory: string[] = []
 let sharedIsLoading = false
 let sharedPendingSize: { w: number; h: number } | null = null
 
-// Notify all hook consumers when canvas becomes ready
+// Notify all hook consumers when canvas becomes ready or changes
 let readyListeners: Array<() => void> = []
 function onCanvasReady(cb: () => void) {
   readyListeners.push(cb)
@@ -33,6 +32,25 @@ function onCanvasReady(cb: () => void) {
 }
 function notifyCanvasReady() {
   readyListeners.forEach((cb) => cb())
+}
+
+type ChangeListener = (data: Record<string, unknown> | null) => void
+let changeListeners: ChangeListener[] = []
+export function subscribeDrawingChanges(cb: ChangeListener): () => void {
+  changeListeners.push(cb)
+  return () => { changeListeners = changeListeners.filter((l) => l !== cb) }
+}
+function snapshotCanvas(): Record<string, unknown> | null {
+  if (!sharedFabric) return null
+  const json = sharedFabric.toJSON() as Record<string, unknown>
+  json._canvasWidth = sharedFabric.width
+  json._canvasHeight = sharedFabric.height
+  const objects = (json as { objects?: unknown[] }).objects
+  return Array.isArray(objects) && objects.length > 0 ? json : null
+}
+function notifyCanvasChange() {
+  const snapshot = snapshotCanvas()
+  changeListeners.forEach((cb) => cb(snapshot))
 }
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
@@ -114,6 +132,7 @@ export function useDrawing(): UseDrawingReturn {
           if (sharedHistory.length >= MAX_HISTORY) sharedHistory.shift()
           sharedHistory.push(json)
         }
+        notifyCanvasChange()
       }
 
       canvas.on('object:added', saveHistory)
@@ -303,6 +322,7 @@ export function useDrawing(): UseDrawingReturn {
     if (!sharedFabric) return
     sharedFabric.clear()
     sharedHistory = [JSON.stringify(sharedFabric.toJSON())]
+    notifyCanvasChange()
   }, [])
 
   const undo = useCallback(() => {
@@ -314,6 +334,7 @@ export function useDrawing(): UseDrawingReturn {
     sharedFabric.loadFromJSON(JSON.parse(previous) as Record<string, unknown>).then(() => {
       sharedFabric?.renderAll()
       sharedIsLoading = false
+      notifyCanvasChange()
     })
   }, [])
 
@@ -327,14 +348,5 @@ export function useDrawing(): UseDrawingReturn {
     return json
   }, [])
 
-  const loadJSON = useCallback((json: Record<string, unknown>) => {
-    if (!sharedFabric) return
-    sharedIsLoading = true
-    sharedFabric.loadFromJSON(json).then(() => {
-      sharedFabric?.renderAll()
-      sharedIsLoading = false
-    })
-  }, [])
-
-  return { canvasRef, resize, clear, undo, getJSON, loadJSON }
+  return { canvasRef, resize, clear, undo, getJSON }
 }

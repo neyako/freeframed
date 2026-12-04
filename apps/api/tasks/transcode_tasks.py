@@ -1,7 +1,6 @@
 import uuid
 import sys
 import os
-import asyncio  # noqa  # noqa: ANYIO_OK - Celery worker bridges async calls from sync tasks.
 import json
 import logging
 from dataclasses import dataclass
@@ -13,6 +12,7 @@ from .celery_app import celery_app
 from ..database import SessionLocal
 from ..models.asset import AssetVersion, FileType, MediaFile, ProcessingStatus, AssetType
 from ..models.asset import Asset
+from ..services.redis_service import get_redis
 from ..services.s3_service import get_s3_client
 from ..config import settings
 from packages.transcoder.redact import redact_presigned_urls
@@ -26,14 +26,6 @@ class TranscodeProcessingError(Exception):
 
     def __str__(self) -> str:
         return f"Transcode failed: {self.error}"
-
-
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
 
 
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=60)
@@ -109,12 +101,10 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
     transcoder = FFmpegTranscoder(
         s3,
         settings.s3_bucket,
-        settings.s3_endpoint,
         hwaccel=settings.transcode_hwaccel,
         vaapi_device=settings.transcode_vaapi_device,
     )
     job = TranscodeJob(
-        media_id=str(asset.id),
         version_id=str(version.id),
         input_s3_key=media_file.s3_key_raw,
         output_s3_prefix=output_prefix,
@@ -128,7 +118,7 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
             "percent": int(percent),
         })
 
-    result = _run_async(transcoder.transcode(job, progress_callback=_on_progress))
+    result = transcoder.transcode(job, progress_callback=_on_progress)
 
     if result.no_video_stream:
         # Browsers type an audio-only .mp4/.mpg as video/*, which routed it here.
@@ -145,8 +135,8 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
         raise TranscodeProcessingError(result.error)
 
     media_file.s3_key_processed = result.hls_prefix
-    if result.thumbnail_keys:
-        media_file.s3_key_thumbnail = result.thumbnail_keys[0]
+    if result.thumbnail_key:
+        media_file.s3_key_thumbnail = result.thumbnail_key
     if result.duration_seconds:
         media_file.duration_seconds = result.duration_seconds
     if result.width:
@@ -181,11 +171,9 @@ def _process_image(db, asset, version, media_file, s3, output_prefix):
 def _publish_event(project_id: str, event_type: str, payload: dict):
     """Publish SSE event via Redis from Celery worker context."""
     try:
-        import redis as sync_redis
-        r = sync_redis.from_url(settings.redis_url, decode_responses=True)
+        r = get_redis()
         message = json.dumps({"type": event_type, "payload": payload})
         r.publish(f"project:{project_id}", message)
-        r.close()
     except Exception:  # noqa  # noqa: BROAD_EXCEPT_OK - SSE publish is best-effort.
         return
 

@@ -10,7 +10,6 @@ import { cn } from '@/lib/utils'
 import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { useUploadStore } from '@/stores/upload-store'
-import { useBrandingStore } from '@/stores/branding-store'
 import { useThemeStore } from '@/stores/theme-store'
 import { Avatar } from '@/components/shared/avatar'
 import { buttonVariants } from '@/components/ui/button'
@@ -66,7 +65,6 @@ export function Header({ onSearchOpen }: HeaderProps) {
   const { labels, extraCrumbs } = useBreadcrumbStore()
   const { user, logout } = useAuthStore()
   const { files: uploadFiles, togglePanel, panelOpen, setPanelOpen } = useUploadStore()
-  const { orgName, orgLogoDark, orgLogoLight } = useBrandingStore()
   const { theme, setTheme } = useThemeStore()
   // Controlled so the account menu can drive the shared scrim below; Radix
   // still owns open/close, we only mirror its state.
@@ -93,9 +91,6 @@ export function Header({ onSearchOpen }: HeaderProps) {
   }, [theme])
 
   const isLight = resolvedTheme === 'light'
-  const customLogo = isLight
-    ? (orgLogoLight ?? orgLogoDark)
-    : (orgLogoDark ?? orgLogoLight)
 
   const activeUploads = uploadFiles.filter(
     (f) => f.status === 'uploading' || f.status === 'pending' || f.status === 'processing',
@@ -115,16 +110,7 @@ export function Header({ onSearchOpen }: HeaderProps) {
         {/* Left: logo + breadcrumbs */}
         <div className="flex min-w-0 items-center gap-2 text-[13px]">
           <Link href="/" className="flex shrink-0 items-center">
-            {customLogo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={customLogo}
-                alt={orgName}
-                className="h-6 w-6 shrink-0 rounded-sm object-contain"
-              />
-            ) : (
-              <Wordmark />
-            )}
+            <Wordmark />
           </Link>
 
           <nav className="flex min-w-0 items-center gap-2">

@@ -3,7 +3,6 @@
 import * as React from "react";
 
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { cn, copyToClipboard } from "@/lib/utils";
 
 export function CopyButton({
@@ -23,7 +22,7 @@ export function CopyButton({
   return (
     <Button
       type="button"
-      variant="solid"
+      variant="primary"
       size="md"
       onClick={() => void handleCopy()}
       disabled={disabled}
@@ -63,29 +62,5 @@ export function ControlRow({
       </div>
       {footer && <div className="px-5 pb-4">{footer}</div>}
     </div>
-  );
-}
-
-interface SwitchControlProps {
-  readonly label: string;
-  readonly checked: boolean;
-  readonly disabled: boolean;
-  readonly onChange: (checked: boolean) => void;
-}
-
-export function SwitchControl({
-  label,
-  checked,
-  disabled,
-  onChange,
-}: SwitchControlProps) {
-  return (
-    <Switch
-      aria-label={label}
-      size="sm"
-      checked={checked}
-      disabled={disabled}
-      onCheckedChange={onChange}
-    />
   );
 }

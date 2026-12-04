@@ -4,7 +4,6 @@ import {
   formatTimecode,
   formatBytes,
   formatRelativeTime,
-  truncate,
   cn,
   isSendEnter,
   formatAgo,
@@ -97,20 +96,6 @@ describe('formatRelativeTime', () => {
   it('returns days ago', () => {
     const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
     expect(formatRelativeTime(threeDaysAgo)).toBe('3 days ago')
-  })
-})
-
-describe('truncate', () => {
-  it('returns short string unchanged', () => {
-    expect(truncate('hello', 10)).toBe('hello')
-  })
-
-  it('truncates long string with ellipsis', () => {
-    expect(truncate('hello world', 5)).toBe('hello...')
-  })
-
-  it('returns string unchanged when equal to length', () => {
-    expect(truncate('hello', 5)).toBe('hello')
   })
 })
 

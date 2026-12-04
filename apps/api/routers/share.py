@@ -3,7 +3,6 @@ import uuid
 import logging
 from datetime import datetime, timezone
 from typing import Optional
-import bcrypt
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 import sqlalchemy
@@ -24,14 +23,16 @@ from ..schemas.share import (
     FolderShareAssetsResponse,
     FolderShareSubfolder,
     ShareLinkCreate,
-    ShareLinkListItem,
     ShareLinkResponse,
     ShareLinkUpdate,
     ShareLinkValidateResponse,
 )
+from ..services.auth_service import hash_password, verify_password
 from ..services.permissions import (
     _is_descendant_of as _is_active_descendant_of,
     can_access_asset,
+    get_asset_or_404 as _get_asset,
+    get_folder_or_404 as _get_folder,
     get_project_member,
     get_share_link_project_id,
     require_project_role,
@@ -49,8 +50,6 @@ logger = logging.getLogger(__name__)
 
 
 def _validate_resulting_share_state(
-    permission: SharePermission,
-    visibility: ShareVisibility,
     allow_download: bool,
     show_watermark: bool,
 ) -> None:
@@ -61,23 +60,35 @@ def _validate_resulting_share_state(
         )
 
 
-def _escape_like(s: str) -> str:
-    """Escape special LIKE pattern characters to prevent injection."""
-    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def _get_asset(db: Session, asset_id: uuid.UUID) -> Asset:
-    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
-    if not asset:
-        raise HTTPException(status_code=404, detail="Asset not found")
-    return asset
-
-
-def _get_folder(db: Session, folder_id: uuid.UUID) -> Folder:
-    folder = db.query(Folder).filter(Folder.id == folder_id, Folder.deleted_at.is_(None)).first()
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    return folder
+def _create_share_link_record(
+    db: Session,
+    body: ShareLinkCreate,
+    current_user: User,
+    default_title: str,
+    *,
+    asset_id: uuid.UUID | None = None,
+    folder_id: uuid.UUID | None = None,
+) -> ShareLinkResponse:
+    link = ShareLink(
+        asset_id=asset_id,
+        folder_id=folder_id,
+        token=secrets.token_urlsafe(32),
+        created_by=current_user.id,
+        title=body.title if body.title else default_title,
+        description=body.description,
+        expires_at=body.expires_at,
+        password_hash=hash_password(body.password) if body.password else None,
+        permission=body.permission,
+        visibility=body.visibility,
+        allow_download=body.allow_download,
+        show_versions=body.show_versions,
+        show_watermark=body.show_watermark,
+        appearance=body.appearance.model_dump(),
+    )
+    db.add(link)
+    db.commit()
+    db.refresh(link)
+    return _share_link_response(link)
 
 
 def _get_manageable_share_link(db: Session, token: str, user: User) -> ShareLink:
@@ -219,34 +230,7 @@ def create_share_link(
 ):
     asset = _get_asset(db, asset_id)
     require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
-
-    token = secrets.token_urlsafe(32)
-    if body.password:
-        pwd_bytes = body.password[:72].encode('utf-8')
-        salt = bcrypt.gensalt()
-        password_hash = bcrypt.hashpw(pwd_bytes, salt).decode('utf-8')
-    else:
-        password_hash = None
-
-    link = ShareLink(
-        asset_id=asset_id,
-        token=token,
-        created_by=current_user.id,
-        title=body.title if body.title else asset.name,
-        description=body.description,
-        expires_at=body.expires_at,
-        password_hash=password_hash,
-        permission=body.permission,
-        visibility=body.visibility,
-        allow_download=body.allow_download,
-        show_versions=body.show_versions,
-        show_watermark=body.show_watermark,
-        appearance=body.appearance.model_dump(),
-    )
-    db.add(link)
-    db.commit()
-    db.refresh(link)
-    return _share_link_response(link)
+    return _create_share_link_record(db, body, current_user, asset.name, asset_id=asset_id)
 
 
 @router.get("/assets/{asset_id}/shares", response_model=list[ShareLinkResponse])
@@ -322,12 +306,7 @@ def validate_share_link_endpoint(
                 title=link.title,
                 permission=link.permission,
             )
-        try:
-            plain_bytes = password[:72].encode('utf-8')
-            hashed_bytes = link.password_hash.encode('utf-8')
-            if not bcrypt.checkpw(plain_bytes, hashed_bytes):
-                raise HTTPException(status_code=403, detail="Incorrect password")
-        except ValueError:
+        if not verify_password(password, link.password_hash):
             raise HTTPException(status_code=403, detail="Incorrect password")
         # Password verified — create a session so subsequent requests skip re-verification
         session_id = secrets.token_urlsafe(32)
@@ -416,25 +395,13 @@ def update_share_link(
 
     updates = body.model_dump(exclude_unset=True)
 
-    resulting_permission = updates.get("permission", link.permission)
-    resulting_visibility = updates.get("visibility", link.visibility)
     resulting_allow_download = updates.get("allow_download", link.allow_download)
     resulting_show_watermark = updates.get("show_watermark", link.show_watermark)
-    _validate_resulting_share_state(
-        SharePermission(resulting_permission),
-        ShareVisibility(resulting_visibility),
-        resulting_allow_download,
-        resulting_show_watermark,
-    )
+    _validate_resulting_share_state(resulting_allow_download, resulting_show_watermark)
 
     if "password" in updates:
         raw_password = updates.pop("password")
-        if raw_password:
-            pwd_bytes = raw_password[:72].encode('utf-8')
-            salt = bcrypt.gensalt()
-            link.password_hash = bcrypt.hashpw(pwd_bytes, salt).decode('utf-8')
-        else:
-            link.password_hash = None
+        link.password_hash = hash_password(raw_password) if raw_password else None
 
     # Convert appearance Pydantic model to dict
     if "appearance" in updates and updates["appearance"] is not None:
@@ -470,34 +437,7 @@ def create_folder_share_link(
 ):
     folder = _get_folder(db, folder_id)
     require_project_role(db, folder.project_id, current_user, ProjectRole.editor)
-
-    token = secrets.token_urlsafe(32)
-    if body.password:
-        pwd_bytes = body.password[:72].encode('utf-8')
-        salt = bcrypt.gensalt()
-        password_hash = bcrypt.hashpw(pwd_bytes, salt).decode('utf-8')
-    else:
-        password_hash = None
-
-    link = ShareLink(
-        folder_id=folder_id,
-        token=token,
-        created_by=current_user.id,
-        title=body.title if body.title else folder.name,
-        description=body.description,
-        expires_at=body.expires_at,
-        password_hash=password_hash,
-        permission=body.permission,
-        visibility=body.visibility,
-        allow_download=body.allow_download,
-        show_versions=body.show_versions,
-        show_watermark=body.show_watermark,
-        appearance=body.appearance.model_dump(),
-    )
-    db.add(link)
-    db.commit()
-    db.refresh(link)
-    return _share_link_response(link)
+    return _create_share_link_record(db, body, current_user, folder.name, folder_id=folder_id)
 
 
 @router.get("/folders/{folder_id}/shares", response_model=list[ShareLinkResponse])
@@ -513,79 +453,6 @@ def list_folder_share_links(
         ShareLink.deleted_at.is_(None),
     ).all()
     return [_share_link_response(link) for link in links]
-
-
-# ── All share links in a project (asset + folder) ────────────────────────────
-
-@router.get("/projects/{project_id}/share-links", response_model=list[ShareLinkListItem])
-def list_project_share_links(
-    project_id: uuid.UUID,
-    search: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    require_project_role(db, project_id, current_user, ProjectRole.editor)
-
-    # Asset share links
-    asset_query = (
-        db.query(
-            ShareLink.id,
-            ShareLink.token,
-            ShareLink.title,
-            ShareLink.description,
-            ShareLink.is_enabled,
-            ShareLink.permission,
-            sqlalchemy.literal("asset").label("share_type"),
-            Asset.name.label("target_name"),
-        )
-        .join(Asset, ShareLink.asset_id == Asset.id)
-        .filter(
-            Asset.project_id == project_id,
-            ShareLink.deleted_at.is_(None),
-            Asset.deleted_at.is_(None),
-        )
-    )
-
-    # Folder share links
-    folder_query = (
-        db.query(
-            ShareLink.id,
-            ShareLink.token,
-            ShareLink.title,
-            ShareLink.description,
-            ShareLink.is_enabled,
-            ShareLink.permission,
-            sqlalchemy.literal("folder").label("share_type"),
-            Folder.name.label("target_name"),
-        )
-        .join(Folder, ShareLink.folder_id == Folder.id)
-        .filter(
-            Folder.project_id == project_id,
-            ShareLink.deleted_at.is_(None),
-            Folder.deleted_at.is_(None),
-        )
-    )
-
-    if search:
-        escaped = _escape_like(search)
-        asset_query = asset_query.filter(ShareLink.title.ilike(f"%{escaped}%"))
-        folder_query = folder_query.filter(ShareLink.title.ilike(f"%{escaped}%"))
-
-    results = asset_query.union_all(folder_query).all()
-
-    return [
-        ShareLinkListItem(
-            id=row.id,
-            token=row.token,
-            title=row.title,
-            description=row.description,
-            is_enabled=row.is_enabled,
-            permission=row.permission,
-            share_type=row.share_type,
-            target_name=row.target_name,
-        )
-        for row in results
-    ]
 
 
 # ── Folder share public endpoints ─────────────────────────────────────────────

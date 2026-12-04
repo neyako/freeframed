@@ -69,27 +69,15 @@ interface SingleImageProps {
   url: string
   alt: string
   containerRef: React.RefObject<HTMLDivElement>
-  onImageLoad: (width: number, height: number) => void
 }
 
-function SingleImage({ url, alt, containerRef, onImageLoad, annotationOverlay, isDrawingMode }: SingleImageProps & { annotationOverlay?: React.ReactNode; isDrawingMode?: boolean }) {
-  const imgRef = React.useRef<HTMLImageElement>(null)
-
-  const handleLoad = () => {
-    const img = imgRef.current
-    if (img) {
-      onImageLoad(img.naturalWidth, img.naturalHeight)
-    }
-  }
-
+function SingleImage({ url, alt, containerRef, annotationOverlay, isDrawingMode }: SingleImageProps & { annotationOverlay?: React.ReactNode; isDrawingMode?: boolean }) {
   return (
     <div ref={containerRef} className="relative flex items-center justify-center w-full h-full">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        ref={imgRef}
         src={url}
         alt={alt}
-        onLoad={handleLoad}
         className="max-w-full max-h-full object-contain select-none"
         draggable={false}
       />
@@ -142,11 +130,6 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
   const [imageUrl, setImageUrl] = React.useState<string | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-
-  // Displayed image natural dimensions (used to size the annotation canvas)
-  const [imageDimensions, setImageDimensions] = React.useState<{ w: number; h: number } | null>(
-    null,
-  )
 
   const containerRef = React.useRef<HTMLDivElement>(null)
 
@@ -206,10 +189,6 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
     }
   }, [asset.id, shareToken, version?.id])
 
-  const handleImageLoad = (w: number, h: number) => {
-    setImageDimensions({ w, h })
-  }
-
   if (isLoading) {
     return <ImageSkeleton />
   }
@@ -254,7 +233,6 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
                   url={imageUrl}
                   alt={asset.name}
                   containerRef={containerRef}
-                  onImageLoad={handleImageLoad}
                   annotationOverlay={annotationCanvas}
                   isDrawingMode={isDrawingMode}
                 />

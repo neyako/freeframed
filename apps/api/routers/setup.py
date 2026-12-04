@@ -7,7 +7,7 @@ import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 
 from ..database import get_db
 from ..models.user import User, UserStatus
@@ -137,7 +137,7 @@ def create_superadmin(
     db.refresh(user)
     
     return SetupCompleteResponse(
-        message="Superadmin created successfully. You can now create organizations.",
+        message="Setup complete.",
         user_id=str(user.id),
         access_token=access_token,
         refresh_token=refresh_token,

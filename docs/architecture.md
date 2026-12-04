@@ -8,8 +8,9 @@ the all-in-one single-box deployment treated as the primary topology.
 
 ## System Overview
 
-freeframed is a monorepo with two main applications and supporting
-infrastructure. The default all-in-one image runs everything on one machine:
+freeframed is a monorepo with the web app (`apps/web`), API (`apps/api`), agent
+CLI (`apps/cli`), and transcoder (`packages/transcoder`). The default all-in-one
+image runs everything on one machine:
 
 ```
 Browser / optional LAN reverse proxy
@@ -23,19 +24,18 @@ nginx in all-in-one container (:80, published as :8080 by docker-compose.aio.yml
                     ├── PostgreSQL (127.0.0.1:5432)
                     ├── Redis (127.0.0.1:6379)
                     ├── MinIO (127.0.0.1:9000)
-                    └── Celery workers for transcoding, email, and beat
+                    └── Celery worker + beat (transcoding & scheduled cleanup)
 ```
 
 | Component | Role |
 |-----------|------|
-| **nginx** | Routes `/api/*` to FastAPI and `/` to Next.js; TLS is handled by an optional external proxy |
+| **nginx** | Routes `/api/*` to FastAPI, `/<bucket>/*` to MinIO, and `/` to Next.js; TLS is handled by an optional external proxy |
 | **Next.js** | Server-rendered frontend, handles UI, auth cookies, client-side media playback |
-| **FastAPI** | REST API, auth, business logic, SSE events, S3 presigned URLs |
+| **FastAPI** | REST API, auth, business logic, SSE events, S3 presigned URLs, optional SMTP notifications |
 | **PostgreSQL** | Primary datastore for all entities (users, projects, assets, comments, etc.) |
-| **Redis** | Message broker for Celery task queues, magic code TTL storage |
+| **Redis** | Celery broker, SSE pub/sub, rate limiting, password reset & share password sessions |
 | **MinIO / S3 Storage** | Stores originals, transcoded outputs, and thumbnails |
-| **Transcoding Workers** | Celery workers that process video/audio/image files via FFmpeg |
-| **Email Workers** | Celery workers that send transactional emails (invites, password resets, mentions, approvals) |
+| **Celery Worker + Beat** | Processes video/audio/image files via FFmpeg and runs scheduled trash/retention cleanup |
 
 This fork ships only the all-in-one topology (plus the multi-service dev
 compose for local development). SaaS, multi-tenant, and larger production-house
@@ -124,11 +124,13 @@ Downloads always serve the original upload, never the processed copy.
 
 ## Permission Model
 
-freeframed has three kinds of people:
+freeframed has four kinds of actors:
 
 - **Owner**: the superadmin created at first setup. Passes every project check.
 - **Editor**: an invited account added to a project. Uploads, adds versions,
   comments, approves, and manages share links.
+- **Agents**: API-token accounts (`users.is_agent`) that upload cuts, read
+  feedback, reply/resolve, and wait for human approval via `ffd`.
 - **Guests**: brands and clients who open an asset or folder share link. No account.
 
 ```
@@ -162,7 +164,7 @@ Event types:
 
 | Event | Payload | When |
 |-------|---------|------|
-| `transcode_progress` | `{asset_id, percent}` | During video processing |
+| `transcode_progress` | `{asset_id, version_id, percent}` | During video processing |
 | `transcode_complete` | `{asset_id, version_id}` | Processing finished |
 | `transcode_failed` | `{asset_id, error}` | Processing failed |
 | `new_comment` | `{asset_id, comment_id, author}` | Comment posted |
@@ -175,7 +177,7 @@ Clients reconnect automatically on disconnect. SSE was chosen over WebSockets be
 
 ## Database
 
-All tables use **soft delete** (`deleted_at` column). Records are never hard-deleted in application code.
+Tables use **soft delete** (`deleted_at` column) by default; expired trash is hard-deleted along with its S3 objects by scheduled cleanup (`purge_tasks.py`) or manual trash emptying.
 
 Key entity relationships:
 

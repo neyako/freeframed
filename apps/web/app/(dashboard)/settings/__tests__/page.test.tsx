@@ -31,7 +31,6 @@ function person(overrides: Partial<User>): User {
     status: 'active',
     is_superadmin: false,
     email_verified: true,
-    preferences: {},
     created_at: '2026-01-01T00:00:00Z',
     deleted_at: null,
     ...overrides,
