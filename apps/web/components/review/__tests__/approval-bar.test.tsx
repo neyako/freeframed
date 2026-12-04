@@ -101,3 +101,51 @@ describe('ApprovalBar', () => {
     expect(screen.queryByRole('button', { name: 'Request changes' })).not.toBeInTheDocument()
   })
 })
+
+describe('RejectNoteDialog', () => {
+  function openDialog() {
+    render(<ApprovalBar assetId="asset-1" versionId="version-1" currentUserId="user-1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    return screen.getByPlaceholderText("Anything the comments don't cover (optional)")
+  }
+
+  it('copies the current review URL and briefly shows confirmation', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    vi.stubGlobal('location', { href: 'https://review.example/share/token' })
+    openDialog()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy review link' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://review.example/share/token'))
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
+  it('auto-grows the optional note and submits on desktop Enter', async () => {
+    const textarea = openDialog() as HTMLTextAreaElement
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 144 })
+    fireEvent.change(textarea, { target: { value: 'A longer note' } })
+    await waitFor(() => expect(textarea.style.height).toBe('144px'))
+
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false }) })
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/assets/asset-1/reject', {
+      version_id: 'version-1', note: 'A longer note',
+    }))
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps Enter as a newline on touch keyboards and during IME composition', () => {
+    mocks.post.mockClear()
+    const textarea = openDialog()
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: true }) })
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' })
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false }) })
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter', isComposing: true })
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(textarea).toHaveClass('text-base')
+    vi.unstubAllGlobals()
+  })
+})
