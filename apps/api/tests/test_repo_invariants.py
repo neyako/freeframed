@@ -43,8 +43,6 @@ from apps.api.schemas.auth import (
 )
 from apps.api.schemas.comment import AuthorInfo, GuestAuthorInfo
 from apps.api.tasks.celery_app import celery_app
-import apps.api.tasks.purge_tasks  # noqa: F401
-import apps.api.tasks.transcode_tasks  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 API_DIR = REPO_ROOT / "apps" / "api"
@@ -621,15 +619,17 @@ def _unrouted_beat_entries(beat_schedule: dict, allowed_queues: set[str]) -> lis
 
 def test_every_celery_task_routes_to_a_consumed_queue():
     """The Celery worker consumes only the transcoding queue; unrouted tasks land in `default` and never run."""
+    celery_app.loader.import_default_modules()
     aio_queues = _extract_worker_queues_from_supervisord()
     dev_queues = _extract_worker_queues_from_dev_compose()
     assert aio_queues == dev_queues, f"Worker queues diverge: allinone={aio_queues} vs dev={dev_queues}"
     assert "default" not in aio_queues, "Workers must not silently consume `default`"
 
+    app_tasks = [(name, task) for name, task in sorted(celery_app.tasks.items()) if not name.startswith("celery.")]
+    assert app_tasks, "Expected Celery loader to register application tasks from celery_app.conf.include"
+
     unrouted: list[str] = []
-    for name, task in sorted(celery_app.tasks.items()):
-        if name.startswith("celery."):
-            continue
+    for name, task in app_tasks:
         opts = {"queue": task.queue} if getattr(task, "queue", None) else {}
         routed = celery_app.amqp.router.route(opts, name)
         queue = routed["queue"].name if hasattr(routed["queue"], "name") else routed["queue"]
@@ -653,9 +653,39 @@ def test_share_link_table_enforces_single_asset_or_folder_constraint():
     assert "ck_share_link_asset_or_folder" in constraint_names
 
 
+def _all_route_query_param_names(dependant) -> set[str]:
+    """Collect Python and wire/alias query parameter names across a route and all sub-dependencies."""
+    names: set[str] = set()
+    visited: set[int] = set()
+
+    def _walk(dep) -> None:
+        if id(dep) in visited:
+            return
+        visited.add(id(dep))
+        for p in dep.query_params:
+            if p.name:
+                names.add(p.name)
+            if getattr(p, "alias", None):
+                names.add(p.alias)
+            val_alias = getattr(getattr(p, "field_info", None), "validation_alias", None)
+            if isinstance(val_alias, str):
+                names.add(val_alias)
+            elif hasattr(val_alias, "choices"):
+                for choice in val_alias.choices:
+                    if isinstance(choice, str):
+                        names.add(choice)
+        for sub in dep.dependencies:
+            _walk(sub)
+
+    _walk(dependant)
+    return names
+
+
 def test_share_endpoints_security_invariants():
     """All /share/{token} endpoints must keep passwords out of query strings,
     validate the share session on sub-endpoints, and validate asset membership."""
+    from fastapi import Depends, FastAPI, Query
+
     share_routes = [
         r for r in app.routes
         if isinstance(r, APIRoute) and r.path.startswith("/share/{token}")
@@ -663,12 +693,7 @@ def test_share_endpoints_security_invariants():
     assert share_routes, "Expected /share/{token} routes"
 
     for route in share_routes:
-        query_param_names = {
-            name
-            for p in route.dependant.query_params
-            for name in (p.name, getattr(p, "alias", None))
-            if name
-        }
+        query_param_names = _all_route_query_param_names(route.dependant)
         assert "password" not in query_param_names, (
             f"{route.methods} {route.path} accepts `password` as a query parameter; use X-Share-Password header."
         )
@@ -684,6 +709,19 @@ def test_share_endpoints_security_invariants():
                 assert _ast_calls_function(endpoint_tree, "validate_asset_in_share"), (
                     f"{route.methods} {route.path} must call validate_asset_in_share"
                 )
+
+    # Regression: aliased `password` query param declared inside a Depends() helper must be detected.
+    probe = FastAPI()
+
+    def _pw_dep(share_pw: str | None = Query(default=None, alias="password")):
+        return share_pw
+
+    @probe.get("/share/{token}/probe")
+    def _probe_ep(_pw=Depends(_pw_dep)):
+        return {}
+
+    probe_route = next(r for r in probe.routes if isinstance(r, APIRoute) and r.path == "/share/{token}/probe")
+    assert "password" in _all_route_query_param_names(probe_route.dependant)
 
 
 # ── 6. People/role model & account validation invariants ───────────────────────
@@ -934,6 +972,16 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
                 "  > [in-list-comment-gt](./ignored-list-comment-gt.md)",
                 "  -->",
                 "Visible after list comment with `>`: [broken](./missing-after-list-comment-gt.md)",
+                "",
+                "> > ```markdown",
+                "> > [nested-bq-fence](./ignored-nested-bq-fence.md)",
+                "> > ```",
+                "> > Visible after nested bq fence: [broken](./missing-after-nested-bq-fence.md)",
+                "",
+                "> > <!--",
+                "> > [nested-bq-comment](./ignored-nested-bq-comment.md)",
+                "> > -->",
+                "> > Visible after nested bq comment: [broken](./missing-after-nested-bq-comment.md)",
             ]
         )
         + "\n",
@@ -957,6 +1005,8 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
         "README.md -> ./missing-after-marker-comment.md",
         "README.md -> ./missing-after-list-fence-gt.md",
         "README.md -> ./missing-after-list-comment-gt.md",
+        "README.md -> ./missing-after-nested-bq-fence.md",
+        "README.md -> ./missing-after-nested-bq-comment.md",
     }
 
 

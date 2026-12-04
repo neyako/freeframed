@@ -383,45 +383,66 @@ function touchesScrollHeight(sf: ts.SourceFile): boolean {
   return found
 }
 
-/** True only when `sf` constructs `new Hls({ ..., preferManagedMediaSource: false })`
- * in executable code (ignoring comments or string literals). */
+/** True only when `sf` contains at least one `new Hls(...)` construction and EVERY
+ * `new Hls(...)` passes an object literal with `preferManagedMediaSource: false`
+ * that cannot be overridden by a later property or trailing spread. */
 function disablesManagedMediaSource(sf: ts.SourceFile): boolean {
-  let found = false
-  function visit(node: ts.Node) {
-    if (found) return
-    if (
-      ts.isNewExpression(node) &&
-      ts.isIdentifier(unwrapExpr(node.expression)) &&
-      (unwrapExpr(node.expression) as ts.Identifier).text === 'Hls' &&
-      node.arguments &&
-      node.arguments.length > 0
-    ) {
-      const cfg = unwrapExpr(node.arguments[0])
-      if (ts.isObjectLiteralExpression(cfg)) {
-        for (const prop of cfg.properties) {
-          if (
-            ts.isPropertyAssignment(prop) &&
-            ((ts.isIdentifier(prop.name) && prop.name.text === 'preferManagedMediaSource') ||
-              (ts.isStringLiteralLike(prop.name) && prop.name.text === 'preferManagedMediaSource')) &&
-            unwrapExpr(prop.initializer).kind === ts.SyntaxKind.FalseKeyword
-          ) {
-            found = true
-            return
-          }
-        }
+  const newHlsCalls: ts.NewExpression[] = []
+  function collect(node: ts.Node) {
+    if (ts.isNewExpression(node)) {
+      const target = unwrapExpr(node.expression)
+      if (ts.isIdentifier(target) && target.text === 'Hls') {
+        newHlsCalls.push(node)
       }
     }
-    ts.forEachChild(node, visit)
+    ts.forEachChild(node, collect)
   }
-  visit(sf)
-  return found
+  collect(sf)
+  if (newHlsCalls.length === 0) return false
+
+  return newHlsCalls.every((node) => {
+    if (!node.arguments || node.arguments.length === 0) return false
+    const cfg = unwrapExpr(node.arguments[0])
+    if (!ts.isObjectLiteralExpression(cfg)) return false
+    let disabled = false
+    for (const prop of cfg.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        // Any spread after `preferManagedMediaSource: false` could override it.
+        disabled = false
+      } else if (
+        ts.isPropertyAssignment(prop) &&
+        ((ts.isIdentifier(prop.name) && prop.name.text === 'preferManagedMediaSource') ||
+          (ts.isStringLiteralLike(prop.name) && prop.name.text === 'preferManagedMediaSource'))
+      ) {
+        disabled = unwrapExpr(prop.initializer).kind === ts.SyntaxKind.FalseKeyword
+      }
+    }
+    return disabled
+  })
+}
+
+function enclosingFunction(node: ts.Node): ts.FunctionLikeDeclarationBase | null {
+  let cur: ts.Node | undefined = node.parent
+  while (cur) {
+    if (
+      ts.isFunctionDeclaration(cur) ||
+      ts.isFunctionExpression(cur) ||
+      ts.isArrowFunction(cur) ||
+      ts.isMethodDeclaration(cur)
+    ) {
+      return cur
+    }
+    cur = cur.parent
+  }
+  return null
 }
 
 /** True only when `el` has a `ref={id}` attribute whose TypeScript symbol is passed
- * as the first argument to a call to `useAutoGrow` imported from `'@/hooks/use-auto-grow'`. */
+ * as the first argument to a direct top-level call to `useAutoGrow` (imported from
+ * `'@/hooks/use-auto-grow'`) inside the component body that declares `ref`,
+ * excluding nested/unused closures. */
 function textareaWiredToAutoGrow(
   el: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
-  sf: ts.SourceFile,
   checker: ts.TypeChecker,
 ): boolean {
   const refAttr = getJsxAttr(el, 'ref')
@@ -431,11 +452,15 @@ function textareaWiredToAutoGrow(
   const refExpr = unwrapExpr(refAttr.initializer.expression)
   if (!ts.isIdentifier(refExpr)) return false
   const refSym = checker.getSymbolAtLocation(refExpr)
-  if (!refSym) return false
+  const refDecl = refSym?.valueDeclaration ?? refSym?.declarations?.[0]
+  if (!refSym || !refDecl) return false
+
+  const ownerFn = enclosingFunction(refDecl)
+  if (!ownerFn?.body) return false
 
   let wired = false
   function visit(node: ts.Node) {
-    if (wired) return
+    if (wired || ts.isFunctionLike(node)) return
     if (
       ts.isCallExpression(node) &&
       node.arguments.length > 0 &&
@@ -449,7 +474,7 @@ function textareaWiredToAutoGrow(
     }
     ts.forEachChild(node, visit)
   }
-  visit(sf)
+  visit(ownerFn.body)
   return wired
 }
 
@@ -469,14 +494,18 @@ describe('web repository invariants', () => {
     const { sf } = parseTsxWithChecker(readWebFile('hooks/use-video-player.ts'), 'hooks/use-video-player.ts')
     expect(
       disablesManagedMediaSource(sf),
-      'hooks/use-video-player.ts must pass preferManagedMediaSource: false to new Hls(...)',
+      'hooks/use-video-player.ts must pass preferManagedMediaSource: false (unoverridden) to every new Hls(...)',
     ).toBe(true)
 
-    // Comment-only mention must not satisfy the AST check
-    const commentOnly = parseTsxWithChecker(
+    // Comment-only, trailing spread, later override, or a second unconfigured `new Hls(...)` all fail
+    for (const badSrc of [
       `// new Hls({ preferManagedMediaSource: false })\nconst h = new Hls({ enableWorker: true })\n`,
-    )
-    expect(disablesManagedMediaSource(commentOnly.sf)).toBe(false)
+      `const h = new Hls({ preferManagedMediaSource: false, ...cfg })\n`,
+      `const h = new Hls({ preferManagedMediaSource: false, preferManagedMediaSource: true })\n`,
+      `const a = new Hls({ preferManagedMediaSource: false })\nconst b = new Hls({ enableWorker: true })\n`,
+    ]) {
+      expect(disablesManagedMediaSource(parseTsxWithChecker(badSrc).sf)).toBe(false)
+    }
   })
 
   it('wires per-textarea useAutoGrow, 16px mobile font, and explicit Enter-submit handling on comment/reply/edit textareas', () => {
@@ -504,7 +533,7 @@ describe('web repository invariants', () => {
       for (const el of textareas) {
         const refName = getTextareaRefName(el)
         expect(
-          textareaWiredToAutoGrow(el, sf, checker),
+          textareaWiredToAutoGrow(el, checker),
           `<textarea ref={${refName ?? 'missing'}}> in ${rel} must wire its ref into useAutoGrow from '@/hooks/use-auto-grow'`,
         ).toBe(true)
 
@@ -751,19 +780,21 @@ describe('web repository invariants', () => {
       expect(handlerCallsImported(h, '@/lib/utils', 'isSendEnter', complex.checker)).toBe(true)
     }
 
-    // Per-textarea useAutoGrow: wiring replyRef must NOT satisfy an unwired editRef
+    // Per-textarea useAutoGrow: wiring replyRef or calling useAutoGrow inside an unused closure
+    // must NOT satisfy editRef
     const missingEditGrow = parseTsxWithChecker(`
       import { useAutoGrow } from '@/hooks/use-auto-grow'
       function Panel() {
         const replyRef = useRef(null)
         const editRef = useRef(null)
         useAutoGrow(replyRef, body)
+        const unused = () => { useAutoGrow(editRef, body) }
         return <><textarea ref={replyRef} /><textarea ref={editRef} /></>
       }
     `)
     const [replyTa, editTa] = findTextareaElements(missingEditGrow.sf)
-    expect(textareaWiredToAutoGrow(replyTa, missingEditGrow.sf, missingEditGrow.checker)).toBe(true)
-    expect(textareaWiredToAutoGrow(editTa, missingEditGrow.sf, missingEditGrow.checker)).toBe(false)
+    expect(textareaWiredToAutoGrow(replyTa, missingEditGrow.checker)).toBe(true)
+    expect(textareaWiredToAutoGrow(editTa, missingEditGrow.checker)).toBe(false)
 
     // Parenthesized bracket scrollHeight access is still caught
     const parenScroll = parseTsxWithChecker(`function f(el: any) { return el[('scrollHeight')] }`)

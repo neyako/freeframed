@@ -17,7 +17,7 @@ _REF_LINK_RE = re.compile(
     r"^[ \t]{0,3}(?:>[ \t]?)*\[(?!\^)[^\]]+\]:[ \t]*(?:\n[ \t]{0,3}(?:>[ \t]?)*[ \t]*)?(<[^>]+>|\S+)",
     re.MULTILINE,
 )
-_SINGLE_BQ_RE = re.compile(r"^[ \t]{0,3}>[ \t]?")
+_SINGLE_BQ_RE = re.compile(r"[ \t]{0,3}>[ \t]?")
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _LIST_MARKER_RE = re.compile(r"^([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)")
 _ATX_HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}(?:[ \t]|$)")
