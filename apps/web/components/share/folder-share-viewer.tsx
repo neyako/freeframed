@@ -174,12 +174,24 @@ export async function collectAllAssetsRecursive(
   // Follow asset continuation pages when a folder holds more than DOWNLOAD_ALL_PAGE_SIZE assets.
   let assetPage = 1
   const totalAssets = first.total ?? items.length
-  while (items.length < totalAssets) {
-    assetPage += 1
-    const next = await fetchPage(assetPage, DOWNLOAD_ALL_PAGE_SIZE, 1, 1)
+  const expectedSubfoldersTotal = first.subfolders_total
+  const assertTotalsUnchanged = (next: FolderShareAssetsResponse) => {
     if (next.total != null && next.total !== totalAssets) {
       throw new Error('Folder asset list changed while preparing download')
     }
+    if (
+      expectedSubfoldersTotal != null &&
+      next.subfolders_total != null &&
+      next.subfolders_total !== expectedSubfoldersTotal
+    ) {
+      throw new Error('Folder subfolder list changed while preparing download')
+    }
+  }
+
+  while (items.length < totalAssets) {
+    assetPage += 1
+    const next = await fetchPage(assetPage, DOWNLOAD_ALL_PAGE_SIZE, 1, 1)
+    assertTotalsUnchanged(next)
     if (!next.assets || next.assets.length === 0) {
       throw new Error('Folder asset list ended before expected total')
     }
@@ -203,7 +215,6 @@ export async function collectAllAssetsRecursive(
   appendSubfolders(first.subfolders)
 
   let subfolderPage = 1
-  const expectedSubfoldersTotal = first.subfolders_total
   let hasMoreSubfolders = Boolean(
     first.has_more_subfolders ||
       (expectedSubfoldersTotal != null && subfolders.length < expectedSubfoldersTotal),
@@ -211,13 +222,7 @@ export async function collectAllAssetsRecursive(
   while (hasMoreSubfolders) {
     subfolderPage += 1
     const next = await fetchPage(1, 1, subfolderPage, DOWNLOAD_ALL_PAGE_SIZE)
-    if (
-      expectedSubfoldersTotal != null &&
-      next.subfolders_total != null &&
-      next.subfolders_total !== expectedSubfoldersTotal
-    ) {
-      throw new Error('Folder subfolder list changed while preparing download')
-    }
+    assertTotalsUnchanged(next)
     if (!next.subfolders || next.subfolders.length === 0) {
       throw new Error('Folder subfolder list ended before expected total')
     }

@@ -152,3 +152,19 @@ def test_process_asset_releases_exclusive_lock_after_completion():
     assert lock_conn.execute.call_count == 2
     lock_conn.close.assert_called_once()
     fake_db.close.assert_called_once()
+
+
+def test_try_claim_transcode_lock_invalidates_connection_if_post_lock_commit_fails():
+    import pytest
+    from apps.api.tasks import transcode_tasks
+
+    fake_db = MagicMock()
+    lock_conn = fake_db.get_bind.return_value.engine.connect.return_value
+    lock_conn.execute.return_value.scalar.return_value = True
+    lock_conn.commit.side_effect = RuntimeError("commit lost")
+
+    with pytest.raises(RuntimeError, match="commit lost"):
+        transcode_tasks._try_claim_transcode_lock(fake_db, uuid.uuid4())
+
+    lock_conn.invalidate.assert_called_once()
+    lock_conn.close.assert_called_once()

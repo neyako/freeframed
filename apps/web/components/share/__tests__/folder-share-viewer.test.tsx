@@ -603,6 +603,122 @@ describe("FolderShareViewer pagination, Download All, and saved appearance", () 
       trigger: () => {},
     });
     expect(sfShiftResult.traversalFailed).toBe(true);
+
+    // Empty continuation page with UNCHANGED total exercises the empty-page guard directly
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const page = url.searchParams.get("page");
+      return new Response(
+        JSON.stringify({
+          assets:
+            page === "1"
+              ? [{ id: "a-1", name: "one.mp4", asset_type: "video", thumbnail_url: null, file_size: 10, duration_seconds: null, comment_count: 0, created_by_name: null, created_at: "2026-01-01T00:00:00Z" }]
+              : [],
+          subfolders: [],
+          total: 2,
+          page: Number(page),
+          per_page: 500,
+          subfolders_total: 0,
+          subfolder_page: 1,
+          subfolder_per_page: page === "1" ? 500 : 1,
+          has_more_subfolders: false,
+        }),
+        { status: 200 },
+      );
+    });
+
+    const emptySameTotalResult = await handleDownloadAll("tok", null, null, {
+      downloadDelayMs: 0,
+      sleep: async () => {},
+      trigger: () => {},
+    });
+    expect(emptySameTotalResult.traversalFailed).toBe(true);
+
+    // Asset moved into root while subfolder page 2 loads (total changes during subfolder pagination)
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const sfPage = url.searchParams.get("subfolder_page");
+      if (sfPage === "1") {
+        return new Response(
+          JSON.stringify({
+            assets: [],
+            subfolders: [{ id: "sf-1", name: "Folder 1", item_count: 1, thumbnail_urls: [] }],
+            total: 0,
+            page: 1,
+            per_page: 500,
+            subfolders_total: 2,
+            subfolder_page: 1,
+            subfolder_per_page: 500,
+            has_more_subfolders: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          assets: [],
+          subfolders: [{ id: "sf-2", name: "Folder 2", item_count: 0, thumbnail_urls: [] }],
+          total: 1,
+          page: 1,
+          per_page: 1,
+          subfolders_total: 2,
+          subfolder_page: 2,
+          subfolder_per_page: 500,
+          has_more_subfolders: false,
+        }),
+        { status: 200 },
+      );
+    });
+
+    const assetMovedDuringSubfolderPaging = await handleDownloadAll("tok", null, null, {
+      downloadDelayMs: 0,
+      sleep: async () => {},
+      trigger: () => {},
+    });
+    expect(assetMovedDuringSubfolderPaging.traversalFailed).toBe(true);
+
+    // Child folder moved into root while asset page 2 loads (subfolders_total changes during asset pagination)
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const page = url.searchParams.get("page");
+      if (page === "1") {
+        return new Response(
+          JSON.stringify({
+            assets: [{ id: "a-1", name: "one.mp4", asset_type: "video", thumbnail_url: null, file_size: 10, duration_seconds: null, comment_count: 0, created_by_name: null, created_at: "2026-01-01T00:00:00Z" }],
+            subfolders: [],
+            total: 2,
+            page: 1,
+            per_page: 500,
+            subfolders_total: 0,
+            subfolder_page: 1,
+            subfolder_per_page: 500,
+            has_more_subfolders: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          assets: [{ id: "a-2", name: "two.mp4", asset_type: "video", thumbnail_url: null, file_size: 10, duration_seconds: null, comment_count: 0, created_by_name: null, created_at: "2026-01-01T00:00:00Z" }],
+          subfolders: [],
+          total: 2,
+          page: 2,
+          per_page: 500,
+          subfolders_total: 1,
+          subfolder_page: 1,
+          subfolder_per_page: 1,
+          has_more_subfolders: false,
+        }),
+        { status: 200 },
+      );
+    });
+
+    const folderMovedDuringAssetPaging = await handleDownloadAll("tok", null, null, {
+      downloadDelayMs: 0,
+      sleep: async () => {},
+      trigger: () => {},
+    });
+    expect(folderMovedDuringAssetPaging.traversalFailed).toBe(true);
   });
 
   it("discards late continuation responses after navigating to a child folder", async () => {
