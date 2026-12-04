@@ -34,6 +34,8 @@ from ..services import comment_export, s3_service
 from ..services import avatar_service
 from ..services.permissions import (
     can_access_asset,
+    get_project_member,
+    get_share_link_project_id,
     require_asset_access,
     resolve_share_version,
     validate_asset_in_share,
@@ -867,6 +869,28 @@ def export_comments(
     if not version:
         raise HTTPException(status_code=404, detail="Version not found")
 
+    comments = db.query(Comment).filter(
+        Comment.version_id == version.id,
+        Comment.deleted_at.is_(None),
+    ).order_by(Comment.created_at.asc()).all()
+    return _build_comment_export_response(
+        db, asset, version, comments, format, fps, start_tc, include_resolved,
+    )
+
+
+def _build_comment_export_response(
+    db: Session,
+    asset: Asset,
+    version: AssetVersion,
+    comments: list[Comment],
+    format: str,
+    fps: float | None,
+    start_tc: str,
+    include_resolved: bool,
+    *,
+    include_author_email: bool = True,
+) -> Response:
+    """Render already-authorized comments using the shared export formats."""
     spec = None
     media_file = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
     if format == "csv":
@@ -900,11 +924,6 @@ def export_comments(
             if not (hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase):
                 raise HTTPException(status_code=422, detail="start_tc out of range for the frame rate")
 
-    comments = db.query(Comment).filter(
-        Comment.version_id == version.id,
-        Comment.deleted_at.is_(None),
-    ).order_by(Comment.created_at.asc()).all()
-
     user_ids = {c.author_id for c in comments if c.author_id}
     guest_ids = {c.guest_author_id for c in comments if c.guest_author_id}
     # allow-soft-deleted: exported comments retain author attribution for removed users/agents
@@ -917,8 +936,11 @@ def export_comments(
         rows.append(comment_export.CommentRow(
             id=str(c.id),
             parent_id=str(c.parent_id) if c.parent_id else None,
-            author_name=(author.name or author.email) if author else "Unknown",
-            author_email=author.email if author else "",
+            author_name=(
+                (author.name or author.email) if include_author_email
+                else (author.name or "Unknown")
+            ) if author else "Unknown",
+            author_email=author.email if include_author_email and author else "",
             body=c.body,
             timecode_start=c.timecode_start,
             timecode_end=c.timecode_end,
@@ -942,7 +964,7 @@ def export_comments(
                 log.warning(
                     "EDL export for asset %s truncated: %d markers exceed EDL_MAX_EVENTS=%d, "
                     "%d dropped",
-                    asset_id, len(markers), comment_export.EDL_MAX_EVENTS,
+                    asset.id, len(markers), comment_export.EDL_MAX_EVENTS,
                     len(markers) - comment_export.EDL_MAX_EVENTS,
                 )
             content = comment_export.to_edl(
@@ -964,6 +986,78 @@ def export_comments(
                 f'attachment; filename="{filename}"; filename*=UTF-8\'\'{utf8_name}'
             )
         },
+    )
+
+
+@router.get("/share/{token}/comments/export")
+def export_share_comments(
+    token: str,
+    asset_id: Optional[uuid.UUID] = Query(default=None),
+    version_id: Optional[uuid.UUID] = Query(default=None),
+    format: str = Query(default="csv"),
+    include_resolved: bool = Query(default=True),
+    fps: Optional[float] = Query(default=None, gt=0),
+    start_tc: str = Query(default="01:00:00:00"),
+    share_session: Optional[str] = Query(default=None, alias="share_session"),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    """Export only public comments visible through this share link."""
+    if format not in EXPORT_FORMATS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported format '{format}'. Use one of: {', '.join(EXPORT_FORMATS)}",
+        )
+
+    link = validate_share_link_with_session(
+        db,
+        token,
+        share_session=share_session,
+        current_user=current_user,
+    )
+    # Match the share stream's download rule: project members may download
+    # even when the link itself is view-only. A watermarked share always blocks it.
+    is_project_member = bool(
+        current_user
+        and get_project_member(
+            db, get_share_link_project_id(db, link), current_user.id,
+        )
+    )
+    if link.show_watermark or (not link.allow_download and not is_project_member):
+        raise HTTPException(status_code=403, detail="Downloads are not allowed for this share link")
+
+    target_asset_id = link.asset_id or asset_id
+    if target_asset_id is None:
+        raise HTTPException(status_code=422, detail="asset_id is required for folder shares")
+    asset = _get_asset(db, target_asset_id)
+    validate_asset_in_share(db, link, asset)
+    version = resolve_share_version(db, link, asset, version_id)
+
+    comments = db.query(Comment).filter(
+        Comment.asset_id == asset.id,
+        Comment.version_id == version.id,
+        Comment.deleted_at.is_(None),
+        Comment.visibility == "public",
+    ).order_by(Comment.created_at.asc()).all()
+    # Keep the visibility boundary explicit even with a non-SQL test double.
+    comments = [comment for comment in comments if comment.visibility == "public"]
+    # Match the guest comment tree: only public roots and public descendants
+    # reachable from those roots are visible. Internal roots must not leak via
+    # public replies with a parent id in CSV or marker notes.
+    visible_ids = {comment.id for comment in comments if comment.parent_id is None}
+    frontier = set(visible_ids)
+    for _ in range(5):
+        frontier = {
+            comment.id for comment in comments
+            if comment.parent_id in frontier
+        }
+        visible_ids.update(frontier)
+        if not frontier:
+            break
+    comments = [comment for comment in comments if comment.id in visible_ids]
+    return _build_comment_export_response(
+        db, asset, version, comments, format, fps, start_tc, include_resolved,
+        include_author_email=False,
     )
 
 
