@@ -40,7 +40,6 @@ def test_validate_share_link_video_returns_master_m3u8(
     link.allow_download = False
     link.show_versions = False
     link.show_watermark = False
-    link.appearance = None
     link.created_by = uuid.uuid4()
     mock_validate.return_value = link
 
@@ -113,7 +112,6 @@ def test_validate_share_link_image_does_not_append_master_m3u8(
     link.allow_download = False
     link.show_versions = False
     link.show_watermark = False
-    link.appearance = None
     link.created_by = uuid.uuid4()
     mock_validate.return_value = link
 

@@ -88,6 +88,7 @@ def _dispatch_task(task, args, kwargs):
     caller waits, and on an unresponsive Redis that call retries for minutes
     before the publish is even attempted.
     """
+    task_name = getattr(task, "name", task)
     try:
         task.apply_async(args=args, kwargs=kwargs, ignore_result=True)
     except (OperationalError, ConnectionError, OSError):
@@ -95,9 +96,9 @@ def _dispatch_task(task, args, kwargs):
             with celery_app.producer_or_acquire() as producer:
                 task.apply_async(args=args, kwargs=kwargs, producer=producer, ignore_result=True)
         except Exception:
-            _task_logger.warning("Failed to dispatch task %s after retry", task.name)
+            _task_logger.warning("Failed to dispatch task %s after retry", task_name)
     except Exception:
-        _task_logger.warning("Failed to dispatch task %s", task.name)
+        _task_logger.warning("Failed to dispatch task %s", task_name)
 
 
 def send_task_safe(task, *args, **kwargs):
@@ -105,6 +106,15 @@ def send_task_safe(task, *args, **kwargs):
 
     Broker connections can take seconds (especially with pool_limit=0).
     This ensures the API returns immediately while the task is dispatched async
-    on the shared, bounded dispatch pool.
+    on the shared, bounded dispatch pool. If the pool cannot accept work (e.g.
+    during shutdown), falls back to a bounded direct dispatch so request
+    handlers never turn committed work into an HTTP 500.
     """
-    _dispatch_executor.submit(_dispatch_task, task, args, kwargs)
+    try:
+        _dispatch_executor.submit(_dispatch_task, task, args, kwargs)
+    except RuntimeError:
+        _task_logger.warning(
+            "Dispatch pool unavailable for %s; dispatching directly",
+            getattr(task, "name", task),
+        )
+        _dispatch_task(task, args, kwargs)

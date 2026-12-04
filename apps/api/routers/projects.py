@@ -42,17 +42,16 @@ def _require_human_creator(user: User) -> None:
         raise HTTPException(status_code=403, detail="Agents can't create projects")
 
 
-def _require_project_owner(db: Session, project_id: uuid.UUID, user: User) -> ProjectMember:
+def _require_project_owner(db: Session, project_id: uuid.UUID, user: User) -> None:
+    if user.is_superadmin:
+        return
     member = db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == user.id,
         ProjectMember.deleted_at.is_(None),
     ).first()
-    if user.is_superadmin:
-        return member or ProjectMember(project_id=project_id, user_id=user.id, role=ProjectRole.owner)
     if not member or member.role != ProjectRole.owner:
         raise HTTPException(status_code=403, detail="Project owner access required")
-    return member
 
 def _find_owned_active_quick_share(db: Session, creator_id: uuid.UUID) -> Project | None:
     return db.query(Project).filter(

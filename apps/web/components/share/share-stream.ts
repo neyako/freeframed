@@ -53,3 +53,45 @@ export function resolveStreamUrl(url: string): string {
   if (url.startsWith(`${API_URL}/`)) return url
   return `${API_URL}${url}`
 }
+
+export function triggerDownload(url: string): void {
+  // Let the server's Content-Disposition filename win — don't set `a.download`,
+  // since it would strip the extension the backend appended.
+  const a = document.createElement('a')
+  a.href = url
+  a.rel = 'noopener noreferrer'
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  setTimeout(() => a.remove(), 1000)
+}
+
+export async function fetchDownloadUrl(
+  token: string,
+  assetId: string,
+  shareSession?: string | null,
+  versionId?: string,
+): Promise<string | null> {
+  const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
+  const vp = versionId ? `&version_id=${versionId}` : ''
+  try {
+    const response = await fetch(`${API_URL}/share/${token}/stream/${assetId}?download=true${vp}${sp}`, {
+      credentials: 'include',
+    })
+    if (!response.ok) return null
+    const data = await response.json()
+    return data?.url ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function handleDownload(
+  token: string,
+  assetId: string,
+  shareSession?: string | null,
+  versionId?: string,
+): Promise<void> {
+  const url = await fetchDownloadUrl(token, assetId, shareSession, versionId)
+  if (url) triggerDownload(url)
+}

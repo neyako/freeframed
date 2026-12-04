@@ -6,7 +6,6 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-import anyio
 import pytest
 
 from packages.transcoder import hwaccel

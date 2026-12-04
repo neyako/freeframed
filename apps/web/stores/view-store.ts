@@ -7,6 +7,12 @@ export type TitleLines = '1' | '2' | '3'
 export type SortKey = 'date' | 'name' | 'type'
 export type SortDirection = 'asc' | 'desc'
 
+const VALID_SORT_KEYS: ReadonlySet<string> = new Set<SortKey>(['date', 'name', 'type'])
+
+function normalizeSortKey(value: unknown): SortKey {
+  return typeof value === 'string' && VALID_SORT_KEYS.has(value) ? (value as SortKey) : 'date'
+}
+
 interface ViewSettings {
   layout: ViewLayout
   cardSize: CardSize
@@ -60,6 +66,17 @@ export const useViewStore = create<ViewStore>()(
       toggleLeftPanel: () =>
         set((s) => ({ leftPanelOpen: !s.leftPanelOpen })),
     }),
-    { name: 'freeframe-view-settings' },
+    {
+      name: 'freeframe-view-settings',
+      version: 2,
+      migrate: (persisted) => {
+        if (!persisted || typeof persisted !== 'object') return persisted as ViewStore
+        const state = persisted as Record<string, unknown>
+        return {
+          ...state,
+          sortKey: normalizeSortKey(state.sortKey),
+        } as unknown as ViewStore
+      },
+    },
   ),
 )

@@ -51,8 +51,8 @@ vi.mock('@/hooks/use-page-title', () => ({ usePageTitle: vi.fn() }))
 vi.mock('@/hooks/use-folders', () => ({
   useFolders: () => ({
     tree: [{ id: 'folder-a', name: 'Shared A', parent_id: null, item_count: 0, children: [] }],
-    mutateTree: vi.fn(), createFolder: vi.fn(), renameFolder: vi.fn(), moveFolder: vi.fn(),
-    deleteFolder: vi.fn(), moveAsset: vi.fn(), bulkMove: vi.fn(), restoreAsset: vi.fn(), restoreFolder: vi.fn(),
+    mutateTree: vi.fn(), createFolder: vi.fn(), renameFolder: vi.fn(),
+    deleteFolder: vi.fn(), bulkMove: vi.fn(), restoreAsset: vi.fn(), restoreFolder: vi.fn(),
   }),
   useTrash: () => ({ trash: { folders: [], assets: [] }, mutateTrash: vi.fn() }),
 }))

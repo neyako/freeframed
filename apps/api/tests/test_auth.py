@@ -50,7 +50,6 @@ def _mock_user(
 _HASH_PATCH = "apps.api.routers.auth.hash_password"
 _VERIFY_PATCH = "apps.api.routers.auth.verify_password"
 _FORGOT_PASSWORD_DETAIL = "If that email is registered, a reset link has been sent."
-_INVITE_ONLY_DETAIL = "Registration is invite-only"
 
 
 def _assert_auth_cookies(response) -> None:

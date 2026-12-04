@@ -12,6 +12,7 @@ from email.mime.text import MIMEText
 from html import escape
 import logging
 import smtplib
+import time
 from typing import Optional
 
 from ..config import settings
@@ -19,6 +20,31 @@ from ..config import settings
 logger = logging.getLogger(__name__)
 
 _email_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="smtp-send")
+_RETRY_DELAYS = (2.0, 5.0)
+_PRE_SEND_TRANSIENT_SMTP_ERRORS = (
+    smtplib.SMTPConnectError,
+    smtplib.SMTPServerDisconnected,
+    smtplib.SMTPHeloError,
+)
+
+
+def _is_4xx_rejection(exc: Exception) -> bool:
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return bool(exc.recipients) and all(
+            400 <= code < 500 for code, _ in exc.recipients.values()
+        )
+    return False
+
+
+def _is_pre_send_transient(exc: Exception) -> bool:
+    # smtplib.SMTPException subclasses OSError, so classify SMTP errors before OSError.
+    if isinstance(exc, _PRE_SEND_TRANSIENT_SMTP_ERRORS):
+        return True
+    if isinstance(exc, smtplib.SMTPException):
+        return _is_4xx_rejection(exc)
+    return isinstance(exc, OSError)
 
 
 def _wrap_html(subject: str, body_html: str, workspace_name: str = "freeframed") -> str:
@@ -46,6 +72,34 @@ def _button(href: str, label: str) -> str:
     )
 
 
+def _send_smtp_once(to_email: str, raw_message: str) -> tuple[bool, bool, Exception | None]:
+    """Attempt one SMTP delivery.
+
+    Returns (sent, retryable, error). Only failures known to happen before the
+    server accepted the message (connection/TLS/login transient errors, or an
+    explicit 4xx rejection during sendmail) are marked retryable.
+    """
+    smtp_cls = smtplib.SMTP if settings.smtp_use_tls else smtplib.SMTP_SSL
+    accepted = False
+    try:
+        with smtp_cls(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+            if settings.smtp_use_tls:
+                server.starttls()
+            if settings.smtp_user and settings.smtp_password:
+                server.login(settings.smtp_user, settings.smtp_password)
+            try:
+                server.sendmail(settings.mail_from_address, [to_email], raw_message)
+            except Exception as exc:
+                return False, _is_4xx_rejection(exc), exc
+            accepted = True
+        return True, False, None
+    except Exception as exc:
+        if accepted:
+            logger.debug("Ignoring post-send SMTP QUIT error for %s: %s", to_email, exc)
+            return True, False, None
+        return False, _is_pre_send_transient(exc), exc
+
+
 def _send_smtp(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
     if not settings.smtp_host:
         return False
@@ -56,23 +110,30 @@ def _send_smtp(to_email: str, subject: str, html_body: str, text_body: str) -> b
     msg["To"] = to_email
     msg.attach(MIMEText(text_body, "plain"))
     msg.attach(MIMEText(html_body, "html"))
+    raw_message = msg.as_string()
 
-    try:
-        if settings.smtp_use_tls:
-            server = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15)
-            server.starttls()
-        else:
-            server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=15)
-        try:
-            if settings.smtp_user and settings.smtp_password:
-                server.login(settings.smtp_user, settings.smtp_password)
-            server.sendmail(settings.mail_from_address, [to_email], msg.as_string())
-        finally:
-            server.quit()
-        return True
-    except Exception as exc:
-        logger.warning("SMTP send to %s failed: %s", to_email, exc)
-        return False
+    delays = (0.0, *_RETRY_DELAYS)
+    last_exc: Exception | None = None
+    for attempt, delay in enumerate(delays, start=1):
+        if delay:
+            time.sleep(delay)
+        sent, retryable, exc = _send_smtp_once(to_email, raw_message)
+        if sent:
+            return True
+        last_exc = exc
+        if not retryable:
+            break
+        if attempt < len(delays):
+            logger.info(
+                "Transient SMTP error sending to %s (attempt %d/%d): %s",
+                to_email,
+                attempt,
+                len(delays),
+                exc,
+            )
+
+    logger.warning("SMTP send to %s failed: %s", to_email, last_exc)
+    return False
 
 
 def send_email_async(to_email: str, subject: str, html_body: str, text_body: str) -> None:

@@ -1,10 +1,26 @@
 'use client'
 
 import * as React from 'react'
+import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/button'
 import { Wordmark } from '@/components/shared/wordmark'
-import { FolderShareViewer, ShareReviewScreen } from '@/components/share/folder-share-viewer'
 import type { Asset, SharePermission } from '@/types'
+
+const ShareLoadingFallback = () => (
+  <div className="flex min-h-screen items-center justify-center bg-bg-primary">
+    <span className="text-[13px] text-text-tertiary">Loading…</span>
+  </div>
+)
+
+const FolderShareViewer = dynamic(
+  () => import('@/components/share/folder-share-viewer').then((m) => m.FolderShareViewer),
+  { ssr: false, loading: ShareLoadingFallback },
+)
+
+const ShareReviewScreen = dynamic(
+  () => import('@/components/share/share-review-screen').then((m) => m.ShareReviewScreen),
+  { ssr: false, loading: ShareLoadingFallback },
+)
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 

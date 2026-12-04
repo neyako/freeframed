@@ -67,3 +67,21 @@ def test_a_broker_error_is_retried_once_then_logged_not_raised(monkeypatch):
     assert done.wait(5)
     assert task.apply_async.call_count == 2  # the direct attempt, then one on a fresh producer
     assert task.apply_async.call_args.kwargs["ignore_result"] is True
+
+
+def test_executor_shutdown_falls_back_to_direct_dispatch_without_raising(monkeypatch):
+    task = MagicMock(name="task")
+    task.name = "process_asset"
+    monkeypatch.setattr(
+        celery_module._dispatch_executor,
+        "submit",
+        MagicMock(side_effect=RuntimeError("cannot schedule new futures after shutdown")),
+    )
+
+    celery_module.send_task_safe(task, "asset-1", "version-1")
+
+    task.apply_async.assert_called_once_with(
+        args=("asset-1", "version-1"),
+        kwargs={},
+        ignore_result=True,
+    )

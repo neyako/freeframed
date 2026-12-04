@@ -1,27 +1,13 @@
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 import uuid
 from datetime import datetime
-from typing import Literal, Optional, TypeAlias
+from typing import Optional, TypeAlias
 from ..models.share import SharePermission, ShareVisibility
-
-
-class ShareLinkAppearance(BaseModel):
-    layout: Literal["grid", "list"] = "grid"
-    theme: Literal["dark", "light"] = "dark"
-    accent_color: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-    open_in_viewer: bool = True
-    sort_by: Literal["name", "created_at", "file_size"] = "created_at"
-    card_size: Literal["s", "m", "l"] = "m"
-    aspect_ratio: Literal["landscape", "square", "portrait"] = "landscape"
-    thumbnail_scale: Literal["fit", "fill"] = "fill"
-    show_card_info: bool = True
 
 
 _ShareLinkStateValue: TypeAlias = (
     SharePermission
     | ShareVisibility
-    | ShareLinkAppearance
-    | dict[str, str | bool | None]
     | str
     | bool
 )
@@ -37,7 +23,6 @@ class ShareLinkCreate(BaseModel):
     description: Optional[str] = None
     show_versions: bool = True
     show_watermark: bool = False
-    appearance: ShareLinkAppearance = ShareLinkAppearance()
 
     @model_validator(mode="after")
     def validate_resulting_state(self) -> "ShareLinkCreate":
@@ -59,7 +44,6 @@ class ShareLinkResponse(BaseModel):
     allow_download: bool
     show_versions: bool
     show_watermark: bool
-    appearance: dict
     expires_at: Optional[datetime] = None
     created_at: datetime
     has_password: bool = False
@@ -76,7 +60,6 @@ class ShareLinkValidateResponse(BaseModel):
     allow_download: bool = False
     show_versions: bool = True
     show_watermark: bool = False
-    appearance: Optional[dict] = None
     visibility: ShareVisibility = ShareVisibility.public
     requires_password: bool
     requires_auth: bool = False  # True when visibility=secure and user not authenticated
@@ -96,7 +79,6 @@ class ShareLinkUpdate(BaseModel):
     is_enabled: Optional[bool] = None
     show_versions: Optional[bool] = None
     show_watermark: Optional[bool] = None
-    appearance: Optional[ShareLinkAppearance] = None
     password: Optional[str] = None
     expires_at: Optional[datetime] = None
     allow_download: Optional[bool] = None
@@ -108,7 +90,6 @@ class ShareLinkUpdate(BaseModel):
         "is_enabled",
         "show_versions",
         "show_watermark",
-        "appearance",
         "allow_download",
         mode="before",
     )

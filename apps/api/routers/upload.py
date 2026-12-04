@@ -155,11 +155,18 @@ def complete_upload(
     if media_file.s3_key_raw != body.s3_key or media_file.upload_id != body.upload_id:
         raise HTTPException(status_code=400, detail="Upload mismatch")
 
-    # Then complete S3 multipart
-    complete_multipart_upload(media_file.s3_key_raw, media_file.upload_id, [p.model_dump() for p in body.parts])
+    if version.processing_status == ProcessingStatus.ready:
+        return CompleteUploadResponse(status="ready", asset_id=version.asset_id, version_id=version.id)
 
-    version.processing_status = ProcessingStatus.processing
-    db.commit()
+    if version.processing_status != ProcessingStatus.processing:
+        # Complete S3 multipart once; retries after completion re-dispatch transcoding only.
+        complete_multipart_upload(
+            media_file.s3_key_raw,
+            media_file.upload_id,
+            [p.model_dump() for p in body.parts],
+        )
+        version.processing_status = ProcessingStatus.processing
+        db.commit()
 
     from ..tasks.transcode_tasks import process_asset
     from ..tasks.celery_app import send_task_safe

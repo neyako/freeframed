@@ -25,7 +25,7 @@ The all-in-one image bundles:
 - PostgreSQL on `127.0.0.1:5432`
 - Redis on `127.0.0.1:6379`
 - MinIO on `127.0.0.1:9000`
-- Celery workers for transcoding, email, and beat
+- Celery worker and beat for transcoding and scheduled cleanup
 
 The default compose file publishes host port `8080` to container port `80` and
 mounts `./data:/data`.
@@ -180,6 +180,15 @@ docker run -d --name freeframe \
 ```
 
 With external S3, the bucket must allow CORS from the `FRONTEND_URL` origin.
+
+### Optional Email (SMTP)
+
+Email is optional and disabled by default when `SMTP_HOST` is unset. To enable
+invite, password-reset, mention, and approval emails, configure `SMTP_HOST`,
+`SMTP_PORT` (default `587`), `SMTP_USE_TLS` (`true` for STARTTLS, `false` for
+SMTPS), `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM_ADDRESS`, and `MAIL_FROM_NAME`.
+Emails are sent asynchronously on a small in-process thread pool with bounded
+retries on transient connection errors (no separate email worker or AWS SES).
 
 ### Data and Backups
 

@@ -52,20 +52,28 @@ function notifyCanvasChange() {
   const snapshot = snapshotCanvas()
   changeListeners.forEach((cb) => cb(snapshot))
 }
+function saveHistory() {
+  if (sharedIsLoading || !sharedFabric) return
+  const json = JSON.stringify(sharedFabric.toJSON())
+  if (sharedHistory[sharedHistory.length - 1] !== json) {
+    if (sharedHistory.length >= MAX_HISTORY) sharedHistory.shift()
+    sharedHistory.push(json)
+  }
+  notifyCanvasChange()
+}
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useDrawing(): UseDrawingReturn {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [canvasReady, setCanvasReady] = useState(!!sharedFabric)
+  const [canvasVersion, setCanvasVersion] = useState(0)
 
   const { drawingTool, drawingColor, brushSize, isDrawingMode } = useReviewStore()
 
-  // Listen for canvas ready notifications (for consumers without the canvas element)
+  // Listen for canvas (re-)initialization notifications (including late-mounted or replaced canvases)
   useEffect(() => {
-    if (sharedFabric) { setCanvasReady(true); return }
-    return onCanvasReady(() => setCanvasReady(true))
-  }, [isDrawingMode])
+    return onCanvasReady(() => setCanvasVersion((v) => v + 1))
+  }, [])
 
   // ─── Bootstrap Fabric.js ────────────────────────────────────────────────────
   // Re-runs when isDrawingMode toggles so late-mounted canvas elements get initialized.
@@ -125,16 +133,6 @@ export function useDrawing(): UseDrawingReturn {
 
       sharedHistory = [JSON.stringify(canvas.toJSON())]
 
-      const saveHistory = () => {
-        if (sharedIsLoading || !sharedFabric) return
-        const json = JSON.stringify(sharedFabric.toJSON())
-        if (sharedHistory[sharedHistory.length - 1] !== json) {
-          if (sharedHistory.length >= MAX_HISTORY) sharedHistory.shift()
-          sharedHistory.push(json)
-        }
-        notifyCanvasChange()
-      }
-
       canvas.on('object:added', saveHistory)
       canvas.on('object:modified', saveHistory)
       canvas.on('object:removed', saveHistory)
@@ -178,7 +176,7 @@ export function useDrawing(): UseDrawingReturn {
     }
 
     applyTool()
-  }, [drawingTool, drawingColor, brushSize, isDrawingMode, canvasReady])
+  }, [drawingTool, drawingColor, brushSize, isDrawingMode, canvasVersion])
 
   // ─── Shape drawing (rectangle, arrow, line) ─────────────────────────────────
   useEffect(() => {
@@ -217,7 +215,12 @@ export function useDrawing(): UseDrawingReturn {
           hasControls: false,
           hasBorders: false,
         })
-        canvas.add(rect)
+        sharedIsLoading = true
+        try {
+          canvas.add(rect)
+        } finally {
+          sharedIsLoading = false
+        }
         activeShape = rect
       }
 
@@ -230,7 +233,12 @@ export function useDrawing(): UseDrawingReturn {
           hasControls: false,
           hasBorders: false,
         })
-        canvas.add(line)
+        sharedIsLoading = true
+        try {
+          canvas.add(line)
+        } finally {
+          sharedIsLoading = false
+        }
         activeShape = line
       }
     }
@@ -290,6 +298,10 @@ export function useDrawing(): UseDrawingReturn {
           )
           canvas.add(head)
         }
+      } else if (drawing && activeShape) {
+        // Rectangle and line mutate their geometry in mouse:move (which does not
+        // fire Fabric's object:modified), so commit history & notify on release.
+        saveHistory()
       }
 
       drawing = false
@@ -305,7 +317,7 @@ export function useDrawing(): UseDrawingReturn {
       disposeMove()
       disposeUp()
     }
-  }, [isDrawingMode, drawingTool, drawingColor, canvasReady])
+  }, [isDrawingMode, drawingTool, drawingColor, canvasVersion])
 
   // ─── Methods ─────────────────────────────────────────────────────────────────
 

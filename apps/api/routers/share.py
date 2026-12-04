@@ -15,7 +15,7 @@ from ..middleware.rate_limit import rate_limit
 from ..models.user import User
 from ..models.asset import Asset
 from ..models.folder import Folder
-from ..models.share import ShareLink, SharePermission, ShareVisibility
+from ..models.share import ShareLink
 from ..models.asset import AssetVersion, AssetType, MediaFile, ProcessingStatus
 from ..models.comment import Comment
 from ..schemas.share import (
@@ -83,7 +83,6 @@ def _create_share_link_record(
         allow_download=body.allow_download,
         show_versions=body.show_versions,
         show_watermark=body.show_watermark,
-        appearance=body.appearance.model_dump(),
     )
     db.add(link)
     db.commit()
@@ -365,7 +364,6 @@ def validate_share_link_endpoint(
         allow_download=_can_download_from_share(db, link, current_user),
         show_versions=link.show_versions,
         show_watermark=link.show_watermark,
-        appearance=link.appearance,
         requires_password=False,
         created_by_name=created_by_name,
         viewer_name=current_user.name if current_user else None,
@@ -402,10 +400,6 @@ def update_share_link(
     if "password" in updates:
         raw_password = updates.pop("password")
         link.password_hash = hash_password(raw_password) if raw_password else None
-
-    # Convert appearance Pydantic model to dict
-    if "appearance" in updates and updates["appearance"] is not None:
-        updates["appearance"] = body.appearance.model_dump()
 
     for key, value in updates.items():
         setattr(link, key, value)

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ShareReviewScreen } from "../folder-share-viewer";
+import { ShareReviewScreen } from "../share-review-screen";
 
 const mocks = vi.hoisted(() => ({
   addComment: vi.fn(),
