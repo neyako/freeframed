@@ -497,9 +497,10 @@ describe("FolderShareViewer pagination, Download All, and saved appearance", () 
       />,
     );
 
-    // Saved theme and accent_color applied
+    // Saved theme and accent_color (including Tailwind --accent-rgb) applied
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#123456");
+    expect(document.documentElement.style.getPropertyValue("--accent-rgb")).toBe("18 52 86");
 
     // List layout column headers & name-sorted order (Alpha before Zebra despite older created_at)
     expect(await screen.findByText("Alpha.mp4")).toBeInTheDocument();
@@ -529,5 +530,174 @@ describe("FolderShareViewer pagination, Download All, and saved appearance", () 
     unmount();
     expect(document.documentElement.getAttribute("data-theme")).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--accent-rgb")).toBe("");
+  });
+
+  it("reports traversalFailed when a continuation page shifts or ends short of total", async () => {
+    // Page 1 reports total=2 with 1 item, then page 2 returns empty (e.g. item moved mid-traversal)
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const page = url.searchParams.get("page");
+      if (page === "1") {
+        return new Response(
+          JSON.stringify({
+            assets: [{ id: "a-1", name: "one.mp4", asset_type: "video", thumbnail_url: null, file_size: 10, duration_seconds: null, comment_count: 0, created_by_name: null, created_at: "2026-01-01T00:00:00Z" }],
+            subfolders: [],
+            total: 2,
+            page: 1,
+            per_page: 500,
+            subfolders_total: 0,
+            subfolder_page: 1,
+            subfolder_per_page: 500,
+            has_more_subfolders: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          assets: [],
+          subfolders: [],
+          total: 1,
+          page: 2,
+          per_page: 500,
+          subfolders_total: 0,
+          subfolder_page: 1,
+          subfolder_per_page: 1,
+          has_more_subfolders: false,
+        }),
+        { status: 200 },
+      );
+    });
+
+    const assetShiftResult = await handleDownloadAll("tok", null, null, {
+      downloadDelayMs: 0,
+      sleep: async () => {},
+      trigger: () => {},
+    });
+    expect(assetShiftResult.traversalFailed).toBe(true);
+
+    // Subfolder continuation returning duplicate-only page must also fail traversal
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const sfPage = url.searchParams.get("subfolder_page");
+      return new Response(
+        JSON.stringify({
+          assets: [],
+          subfolders: [{ id: "sf-1", name: "Folder 1", item_count: 1, thumbnail_urls: [] }],
+          total: 0,
+          page: 1,
+          per_page: sfPage === "1" ? 500 : 1,
+          subfolders_total: 2,
+          subfolder_page: Number(sfPage),
+          subfolder_per_page: 500,
+          has_more_subfolders: sfPage === "1",
+        }),
+        { status: 200 },
+      );
+    });
+
+    const sfShiftResult = await handleDownloadAll("tok", null, null, {
+      downloadDelayMs: 0,
+      sleep: async () => {},
+      trigger: () => {},
+    });
+    expect(sfShiftResult.traversalFailed).toBe(true);
+  });
+
+  it("discards late continuation responses after navigating to a child folder", async () => {
+    let resolveRootPage2!: (res: Response) => void;
+    const rootPage2Promise = new Promise<Response>((resolve) => {
+      resolveRootPage2 = resolve;
+    });
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input));
+      const folderId = url.searchParams.get("folder_id");
+      const sfPage = url.searchParams.get("subfolder_page") ?? "1";
+
+      if (!folderId && sfPage === "1") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              assets: [],
+              subfolders: [{ id: "sf-child", name: "Child Folder", item_count: 1, thumbnail_urls: [] }],
+              total: 0,
+              page: 1,
+              per_page: 24,
+              subfolders_total: 2,
+              subfolder_page: 1,
+              subfolder_per_page: 500,
+              has_more_subfolders: true,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (!folderId && sfPage === "2") {
+        return rootPage2Promise;
+      }
+      if (folderId === "sf-child") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              assets: [{ id: "a-child", name: "InsideChild.mp4", asset_type: "video", thumbnail_url: null, file_size: 10, duration_seconds: null, comment_count: 0, created_by_name: null, created_at: "2026-01-01T00:00:00Z" }],
+              subfolders: [],
+              total: 1,
+              page: 1,
+              per_page: 24,
+              subfolders_total: 0,
+              subfolder_page: 1,
+              subfolder_per_page: 500,
+              has_more_subfolders: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    });
+
+    // Existing light-theme preference is NOT overwritten when link has default theme="dark"
+    document.documentElement.setAttribute("data-theme", "light");
+    render(
+      <FolderShareViewer
+        token="tok"
+        folderName="Root"
+        title="Root"
+        permission="view"
+        allowDownload={false}
+        appearance={{ theme: "dark" }}
+        watermark={null}
+      />,
+    );
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(await screen.findByText("Child Folder")).toBeInTheDocument();
+
+    // Start loading root's page 2 subfolders, then immediately navigate into Child Folder
+    fireEvent.click(screen.getByRole("button", { name: "Load more folders" }));
+    fireEvent.click(screen.getByText("Child Folder"));
+    expect(await screen.findByText("InsideChild.mp4")).toBeInTheDocument();
+
+    // Resolve the stale root page-2 response; it must NOT pollute Child Folder
+    resolveRootPage2(
+      new Response(
+        JSON.stringify({
+          assets: [],
+          subfolders: [{ id: "sf-root-501", name: "Stale Root 501", item_count: 0, thumbnail_urls: [] }],
+          total: 0,
+          page: 1,
+          per_page: 1,
+          subfolders_total: 2,
+          subfolder_page: 2,
+          subfolder_per_page: 500,
+          has_more_subfolders: false,
+        }),
+        { status: 200 },
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("Stale Root 501")).not.toBeInTheDocument();
   });
 });

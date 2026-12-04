@@ -45,6 +45,7 @@ def _try_claim_transcode_lock(db, version_id: uuid.UUID):
     engine = getattr(bind, "engine", bind)
     lock_conn = engine.connect() if engine is not None and hasattr(engine, "connect") else None
     target = lock_conn if lock_conn is not None else db
+    claimed = False
     try:
         claimed = bool(
             target.execute(
@@ -58,6 +59,11 @@ def _try_claim_transcode_lock(db, version_id: uuid.UUID):
             lock_conn.commit()
     except Exception:
         if lock_conn is not None:
+            if claimed:
+                try:
+                    lock_conn.invalidate()
+                except Exception:
+                    pass
             lock_conn.close()
         raise
     if not claimed and lock_conn is not None:

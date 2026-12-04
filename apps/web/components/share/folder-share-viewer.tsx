@@ -177,10 +177,17 @@ export async function collectAllAssetsRecursive(
   while (items.length < totalAssets) {
     assetPage += 1
     const next = await fetchPage(assetPage, DOWNLOAD_ALL_PAGE_SIZE, 1, 1)
-    if (!next.assets || next.assets.length === 0) break
+    if (next.total != null && next.total !== totalAssets) {
+      throw new Error('Folder asset list changed while preparing download')
+    }
+    if (!next.assets || next.assets.length === 0) {
+      throw new Error('Folder asset list ended before expected total')
+    }
     const before = items.length
     appendAssets(next.assets)
-    if (items.length === before) break
+    if (items.length === before) {
+      throw new Error('Folder asset list shifted while preparing download')
+    }
   }
 
   // Follow subfolder continuation pages so folders beyond the 500-child page boundary are included.
@@ -196,20 +203,32 @@ export async function collectAllAssetsRecursive(
   appendSubfolders(first.subfolders)
 
   let subfolderPage = 1
+  const expectedSubfoldersTotal = first.subfolders_total
   let hasMoreSubfolders = Boolean(
     first.has_more_subfolders ||
-      (first.subfolders_total != null && subfolders.length < first.subfolders_total),
+      (expectedSubfoldersTotal != null && subfolders.length < expectedSubfoldersTotal),
   )
   while (hasMoreSubfolders) {
     subfolderPage += 1
     const next = await fetchPage(1, 1, subfolderPage, DOWNLOAD_ALL_PAGE_SIZE)
-    if (!next.subfolders || next.subfolders.length === 0) break
+    if (
+      expectedSubfoldersTotal != null &&
+      next.subfolders_total != null &&
+      next.subfolders_total !== expectedSubfoldersTotal
+    ) {
+      throw new Error('Folder subfolder list changed while preparing download')
+    }
+    if (!next.subfolders || next.subfolders.length === 0) {
+      throw new Error('Folder subfolder list ended before expected total')
+    }
     const before = subfolders.length
     appendSubfolders(next.subfolders)
-    if (subfolders.length === before) break
+    if (subfolders.length === before) {
+      throw new Error('Folder subfolder list shifted while preparing download')
+    }
     hasMoreSubfolders = Boolean(
       next.has_more_subfolders ||
-        (next.subfolders_total != null && subfolders.length < next.subfolders_total),
+        (expectedSubfoldersTotal != null && subfolders.length < expectedSubfoldersTotal),
     )
   }
 
@@ -730,7 +749,9 @@ export function FolderShareViewer({
   const aspectRatio = appearance?.aspect_ratio ?? 'landscape'
   const thumbnailScale = appearance?.thumbnail_scale ?? 'fill'
   const showCardInfo = appearance?.show_card_info !== false
-  const savedTheme = appearance?.theme === 'light' || appearance?.theme === 'dark' ? appearance.theme : null
+  // Only override data-theme for non-default saved light links; the DB column
+  // default is "dark", so leaving dark untouched preserves the viewer's own theme.
+  const savedTheme = appearance?.theme === 'light' ? 'light' : null
   const accentColor =
     typeof appearance?.accent_color === 'string' && HEX_COLOR_RE.test(appearance.accent_color)
       ? appearance.accent_color
@@ -762,11 +783,26 @@ export function FolderShareViewer({
 
   React.useEffect(() => {
     if (!accentColor) return
-    const prev = document.documentElement.style.getPropertyValue('--accent')
-    document.documentElement.style.setProperty('--accent', accentColor)
+    const r = Number.parseInt(accentColor.slice(1, 3), 16)
+    const g = Number.parseInt(accentColor.slice(3, 5), 16)
+    const b = Number.parseInt(accentColor.slice(5, 7), 16)
+    const rootStyle = document.documentElement.style
+    const tokens: [string, string][] = [
+      ['--accent', accentColor],
+      ['--accent-rgb', `${r} ${g} ${b}`],
+      ['--accent-hover', accentColor],
+      ['--accent-muted', `rgba(${r}, ${g}, ${b}, 0.14)`],
+      ['--accent-line', `rgba(${r}, ${g}, ${b}, 0.30)`],
+    ]
+    const previous = tokens.map(([name]) => [name, rootStyle.getPropertyValue(name)] as const)
+    for (const [name, value] of tokens) {
+      rootStyle.setProperty(name, value)
+    }
     return () => {
-      if (prev) document.documentElement.style.setProperty('--accent', prev)
-      else document.documentElement.style.removeProperty('--accent')
+      for (const [name, prev] of previous) {
+        if (prev) rootStyle.setProperty(name, prev)
+        else rootStyle.removeProperty(name)
+      }
     }
   }, [accentColor])
 
@@ -804,6 +840,7 @@ export function FolderShareViewer({
   const [loadingMore, setLoadingMore] = React.useState(false)
   const [loadingMoreSubfolders, setLoadingMoreSubfolders] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const listingEpochRef = React.useRef(0)
 
   const perPage = 24
 
@@ -815,8 +852,10 @@ export function FolderShareViewer({
 
   // Fetch assets for current folder/page
   React.useEffect(() => {
-    let cancelled = false
+    const epoch = ++listingEpochRef.current
     setLoading(true)
+    setLoadingMore(false)
+    setLoadingMoreSubfolders(false)
     setError(null)
     setPage(1)
     setSubfolderPage(1)
@@ -835,7 +874,7 @@ export function FolderShareViewer({
         return r.json() as Promise<FolderShareAssetsResponse>
       })
       .then((data) => {
-        if (cancelled) return
+        if (listingEpochRef.current !== epoch) return
         const loadedSubfolders = data.subfolders ?? []
         const sfTotal = data.subfolders_total ?? loadedSubfolders.length
         setAssets(data.assets ?? [])
@@ -847,16 +886,19 @@ export function FolderShareViewer({
         setHasMoreSubfolders(Boolean(data.has_more_subfolders || loadedSubfolders.length < sfTotal))
       })
       .catch(() => {
-        if (!cancelled) setError('Failed to load contents')
+        if (listingEpochRef.current === epoch) setError('Failed to load contents')
       })
       .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (listingEpochRef.current === epoch) setLoading(false)
       })
 
-    return () => { cancelled = true }
+    return () => {
+      listingEpochRef.current += 1
+    }
   }, [token, currentSubfolderId, sessionParam])
 
   async function loadMore() {
+    const epoch = listingEpochRef.current
     const nextPage = page + 1
     setLoadingMore(true)
     try {
@@ -866,16 +908,18 @@ export function FolderShareViewer({
       )
       if (!r.ok) throw new Error('Failed to load more')
       const data = (await r.json()) as FolderShareAssetsResponse
+      if (listingEpochRef.current !== epoch) return
       setAssets((prev) => [...prev, ...(data.assets ?? [])])
       setPage(nextPage)
     } catch {
       // silently fail
     } finally {
-      setLoadingMore(false)
+      if (listingEpochRef.current === epoch) setLoadingMore(false)
     }
   }
 
   async function loadMoreSubfolders() {
+    const epoch = listingEpochRef.current
     const nextSubfolderPage = subfolderPage + 1
     setLoadingMoreSubfolders(true)
     try {
@@ -885,6 +929,7 @@ export function FolderShareViewer({
       )
       if (!r.ok) throw new Error('Failed to load more folders')
       const data = (await r.json()) as FolderShareAssetsResponse
+      if (listingEpochRef.current !== epoch) return
       const incoming = data.subfolders ?? []
       const seen = new Set(subfolders.map((sf) => sf.id))
       const added = incoming.filter((sf) => !seen.has(sf.id))
@@ -904,7 +949,7 @@ export function FolderShareViewer({
     } catch {
       // silently fail
     } finally {
-      setLoadingMoreSubfolders(false)
+      if (listingEpochRef.current === epoch) setLoadingMoreSubfolders(false)
     }
   }
 

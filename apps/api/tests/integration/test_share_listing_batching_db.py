@@ -367,6 +367,26 @@ def test_share_listing_paginates_subfolders_deterministically(
     assert page2.has_more_subfolders is False
     assert [sf.name for sf in page2.subfolders] == ["C"]
 
+    with patch(
+        "apps.api.routers.share.generate_presigned_get_url",
+        side_effect=_thumbnail_url,
+    ):
+        page3 = share.get_folder_share_assets(
+            world.link.token,
+            folder_id=None,
+            page=1,
+            per_page=50,
+            subfolder_page=3,
+            subfolder_per_page=2,
+            share_session=None,
+            db=db,
+            current_user=None,
+        )
+
+    assert page3.subfolders == []
+    assert page3.subfolders_total == 3
+    assert page3.has_more_subfolders is False
+
 
 def test_validate_share_link_preserves_saved_appearance(
     db,

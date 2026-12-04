@@ -501,7 +501,20 @@ def get_folder_share_assets(
         .all()
     )
     subfolders_query = [row[0] for row in subfolder_rows]
-    subfolders_total = int(subfolder_rows[0][1]) if subfolder_rows else 0
+    if subfolder_rows:
+        subfolders_total = int(subfolder_rows[0][1])
+    elif subfolder_page > 1:
+        subfolders_total = (
+            db.query(sa_func.count(Folder.id))
+            .filter(
+                subfolder_filter,
+                Folder.deleted_at.is_(None),
+            )
+            .scalar()
+            or 0
+        )
+    else:
+        subfolders_total = 0
 
     sf_ids = [sf.id for sf in subfolders_query]
     subfolder_asset_counts = dict(
