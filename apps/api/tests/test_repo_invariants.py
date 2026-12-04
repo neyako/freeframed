@@ -43,7 +43,6 @@ from apps.api.schemas.auth import (
 )
 from apps.api.schemas.comment import AuthorInfo, GuestAuthorInfo
 from apps.api.tasks.celery_app import celery_app
-import apps.api.tasks.email_tasks  # noqa: F401
 import apps.api.tasks.purge_tasks  # noqa: F401
 import apps.api.tasks.transcode_tasks  # noqa: F401
 
@@ -604,7 +603,7 @@ def _extract_worker_queues_from_dev_compose() -> set[str]:
 
 
 def test_every_celery_task_routes_to_a_consumed_queue():
-    """Workers consume only transcoding and email_* queues; unrouted tasks land in `default` and never run."""
+    """The Celery worker consumes only the transcoding queue; unrouted tasks land in `default` and never run."""
     aio_queues = _extract_worker_queues_from_supervisord()
     dev_queues = _extract_worker_queues_from_dev_compose()
     assert aio_queues == dev_queues, f"Worker queues diverge: allinone={aio_queues} vs dev={dev_queues}"
@@ -893,6 +892,16 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
                 "  note inside list comment",
                 "",
                 "Visible after list comment ends: [broken](./missing-after-list-comment.md)",
+                "",
+                "- ```markdown",
+                "  [in-marker-fence](./ignored-marker-fence.md)",
+                "  ```",
+                "Visible after list-marker fence: [broken](./missing-after-marker-fence.md)",
+                "",
+                "- <!--",
+                "  [in-marker-comment](./ignored-marker-comment.md)",
+                "",
+                "Visible after list-marker comment: [broken](./missing-after-marker-comment.md)",
             ]
         )
         + "\n",
@@ -912,6 +921,8 @@ def test_doc_link_checker_handles_badges_refs_and_fenced_code(tmp_path):
         "README.md -> ./missing-after-list-fence.md",
         "README.md -> ./missing-after-bq-comment.md",
         "README.md -> ./missing-after-list-comment.md",
+        "README.md -> ./missing-after-marker-fence.md",
+        "README.md -> ./missing-after-marker-comment.md",
     }
 
 
