@@ -11,7 +11,7 @@ PRUNE_DIRS = {".git", "node_modules", ".next", ".venv", "__pycache__"}
 _FENCE_RE = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
 _LINK_RE = re.compile(r"\[(?:[^\[\]]|\[[^\]]*\])*\]\(([^)]+)\)")
-_MD_REF_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.md)(?:#[^\s)]+)?\b")
+_MD_REF_RE = re.compile(r"(?<![:/\w])([A-Za-z0-9_./-]+\.md)(?:#[^\s)]+)?\b")
 
 
 def find_broken_doc_links(root: Path) -> list[str]:
@@ -28,7 +28,7 @@ def find_broken_doc_links(root: Path) -> list[str]:
             text = _FENCE_RE.sub("", md.read_text(encoding="utf-8"))
             text = _INLINE_CODE_RE.sub("", text)
             for match in _LINK_RE.finditer(text):
-                target = match.group(1).strip().split(None, 1)[0]
+                target = match.group(1).strip().split(None, 1)[0].strip("<>")
                 if not target or target.startswith(("http://", "https://", "mailto:", "#")):
                     continue
                 rel_path = target.split("#", 1)[0]

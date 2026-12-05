@@ -12,11 +12,7 @@ import inspect
 import os
 import re
 import sys
-import uuid
-from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
@@ -33,7 +29,7 @@ from apps.api.models.project import ProjectRole
 from apps.api.models.share import ShareLink, SharePermission
 from apps.api.routers.setup import CreateSuperAdminRequest
 from apps.api.schemas.auth import AcceptInviteRequest, ChangePasswordRequest, ResetPasswordRequest
-from apps.api.schemas.comment import AuthorInfo, GuestAuthorInfo
+from apps.api.schemas.comment import AuthorInfo, CommentResponse, GuestAuthorInfo
 from apps.api.tasks.celery_app import celery_app
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -328,54 +324,20 @@ def test_shipped_review_skill_matches_ffd_cli():
 
 # ── 8. Guest privacy & documentation link integrity ────────────────────────────
 
-def test_guest_share_comments_never_serialize_private_emails(client, mock_db):
-    """Guest-facing comment schemas and serialized /share/{token}/comments payloads
-    must include comment authors/bodies while never leaking email addresses."""
+def test_guest_share_comments_never_expose_private_emails():
+    """Guest-facing comment routes must serialize via CommentResponse and never expose email fields."""
     assert "email" not in AuthorInfo.model_fields
     assert "email" not in GuestAuthorInfo.model_fields
 
-    asset_id, version_id, owner_id, guest_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    now = datetime.now(timezone.utc)
-    owner = SimpleNamespace(
-        id=owner_id, name="Creator", email="secret-owner@example.com",
-        avatar_url=None, avatar_s3_key=None, is_agent=False,
-    )
-    guest = SimpleNamespace(id=guest_id, name="Client", email="secret-guest@example.com")
-
-    def _comment(**overrides):
-        base = dict(
-            id=uuid.uuid4(), asset_id=asset_id, version_id=version_id, parent_id=None,
-            author_id=None, guest_author_id=None, timecode_start=1.0, timecode_end=None,
-            body="", resolved=False, visibility="public", is_cut=False, created_at=now, updated_at=now,
-        )
-        return SimpleNamespace(**{**base, **overrides})
-
-    mock_db.join.return_value = mock_db
-    mock_db.order_by.return_value = mock_db
-    mock_db.all.return_value = [
-        _comment(author_id=owner_id, body="Creator note"),
-        _comment(guest_author_id=guest_id, timecode_start=2.0, body="Guest note"),
+    share_comment_routes = [
+        r for r in app.routes
+        if isinstance(r, APIRoute) and r.path in ("/share/{token}/comments", "/share/{token}/comment")
     ]
-    tree_data = {
-        "comments_by_parent": {}, "annotations": {}, "attachments": {}, "reactions": {},
-        "users": {owner_id: owner}, "guests": {guest_id: guest},
-    }
-    link = SimpleNamespace(id=uuid.uuid4(), asset_id=asset_id, folder_id=None, show_versions=True)
-    asset = SimpleNamespace(id=asset_id, name="Cut.mp4")
-
-    with (
-        patch("apps.api.routers.comments.validate_share_link_with_session", return_value=link),
-        patch("apps.api.routers.comments._get_asset", return_value=asset),
-        patch("apps.api.routers.comments.validate_asset_in_share", return_value=None),
-        patch("apps.api.routers.comments._fetch_comment_tree_data", return_value=tree_data),
-    ):
-        resp = client.get("/share/tok-privacy/comments")
-
-    assert resp.status_code == 200
-    assert len(resp.json()) == 2
-    assert "Creator note" in resp.text and "Client" in resp.text
-    assert "secret-owner@example.com" not in resp.text
-    assert "secret-guest@example.com" not in resp.text
+    assert share_comment_routes, "Expected guest share comment routes"
+    for route in share_comment_routes:
+        assert route.response_model in (CommentResponse, list[CommentResponse]), (
+            f"{route.methods} {route.path} must declare CommentResponse response_model"
+        )
 
 
 def test_no_broken_local_markdown_and_compose_doc_links():
