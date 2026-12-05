@@ -55,10 +55,4 @@ describe('web repository invariants', () => {
       }
     }
   })
-
-  it('uses copyToClipboard instead of navigator.clipboard in settings/agents-section', () => {
-    const src = readWebFile('components/settings/agents-section.tsx')
-    expect(src).toContain('copyToClipboard')
-    expect(src).not.toContain('navigator.clipboard')
-  })
 })

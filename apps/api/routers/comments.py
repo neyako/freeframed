@@ -954,6 +954,7 @@ def export_comments(
 
 @router.get(
     "/share/{token}/comments",
+    response_model=list[CommentResponse],
     dependencies=[Depends(rate_limit("share_comments_read", 120, 60))],
 )
 def list_share_comments(

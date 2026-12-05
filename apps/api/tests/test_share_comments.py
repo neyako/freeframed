@@ -28,8 +28,9 @@ def _mock_asset(asset_id: uuid.UUID) -> MagicMock:
 def _comment_response(
     asset_id: uuid.UUID,
     version_id: uuid.UUID,
+    body: str = "Looks good",
 ) -> CommentResponseFixture:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     return {
         "id": str(uuid.uuid4()),
         "asset_id": str(asset_id),
@@ -39,9 +40,10 @@ def _comment_response(
         "guest_author_id": str(uuid.uuid4()),
         "timecode_start": None,
         "timecode_end": None,
-        "body": "Looks good",
+        "body": body,
         "resolved": False,
         "visibility": "public",
+        "is_cut": False,
         "created_at": now,
         "updated_at": now,
         "author": None,
@@ -69,10 +71,7 @@ def test_share_comments_returns_array_for_asset_share(
 ):
     asset_id = uuid.uuid4()
     comment = MagicMock()
-    expected = {
-        "id": str(uuid.uuid4()),
-        "body": "Looks good",
-    }
+    expected = _comment_response(asset_id, uuid.uuid4(), body="Looks good")
 
     link = _mock_share_link(asset_id)
     mock_session_validate.return_value = link
@@ -115,10 +114,7 @@ def test_share_comments_returns_array_for_folder_or_project_share_asset(
 ):
     asset_id = uuid.uuid4()
     comment = MagicMock()
-    expected = {
-        "id": str(uuid.uuid4()),
-        "body": "Needs one tweak",
-    }
+    expected = _comment_response(asset_id, uuid.uuid4(), body="Needs one tweak")
 
     link = _mock_share_link()
     mock_session_validate.return_value = link
