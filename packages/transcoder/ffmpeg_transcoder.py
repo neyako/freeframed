@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .base import TranscodeJob, TranscodeResult, VideoMetadata
-from .hwaccel import build_hls_command, resolve_backend
+from .hwaccel import build_hls_command, build_remux_hls_command, resolve_backend
 from .redact import redact_presigned_urls
 
 logger = logging.getLogger(__name__)
@@ -89,11 +89,18 @@ def _reset_hls_dir(hls_dir: Path) -> None:
             child.unlink(missing_ok=True)
 
 
-# Rendition ladder keyed by the frame's SHORT edge, so a vertical 9:16 source
-# gets the same resolution as landscape (1080x1920 stays 1080x1920).
-LADDER: dict[str, tuple[int, int]] = {"1080p": (1080, 20), "720p": (720, 22), "360p": (360, 26)}
-# Used only when ffprobe couldn't read the dimensions.
-_FALLBACK_BOXES = {"1080p": "1920:1080", "720p": "1280:720", "360p": "640:360"}
+LADDER: dict[str, tuple[int, int]] = {
+    "2160p": (2160, 18),
+    "1080p": (1080, 18),
+    "720p": (720, 21),
+    "360p": (360, 26),
+}
+_FALLBACK_BOXES = {
+    "2160p": "3840:2160",
+    "1080p": "1920:1080",
+    "720p": "1280:720",
+    "360p": "640:360",
+}
 
 
 def _even(value: float) -> int:
@@ -101,19 +108,17 @@ def _even(value: float) -> int:
 
 
 def plan_renditions(qualities: list[str], width: int, height: int) -> dict[str, tuple[str, int]]:
-    """Map requested rungs to exact "W:H" scales that keep the source aspect.
-
-    Never upscales: a rung above the source's short edge is capped to the
-    source size, and duplicate sizes are dropped (a 480p source yields 480 + 360).
-    """
     rungs = [q for q in qualities if q in LADDER]
     if not width or not height:
-        return {q: (_FALLBACK_BOXES[q], LADDER[q][1]) for q in rungs}
+        fallback_rungs = [q for q in rungs if q != "2160p"] or rungs
+        return {q: (_FALLBACK_BOXES[q], LADDER[q][1]) for q in fallback_rungs}
     short, long_ = min(width, height), max(width, height)
     plan: dict[str, tuple[str, int]] = {}
     seen: set[int] = set()
-    for quality in rungs:
+    for idx, quality in enumerate(rungs):
         target, crf = LADDER[quality]
+        if any(LADDER[later][0] >= short for later in rungs[idx + 1:]):
+            continue
         out_short = _even(min(target, short))
         if out_short in seen:
             continue
@@ -164,8 +169,48 @@ def is_rotated_90(data: dict) -> bool:
     return video is not None and abs(_rotation(video)) % 180 == 90
 
 
+_MAX_REMUX_SHORT_EDGE = 1080
+_MAX_REMUX_BITRATE = 15_000_000
+
+
+def _primary_audio_stream(data: dict) -> Optional[dict]:
+    return next(
+        (s for s in data.get("streams") or [] if s.get("codec_type") == "audio"),
+        None,
+    )
+
+
 def has_audio_stream(data: dict) -> bool:
-    return any(s.get("codec_type") == "audio" for s in data.get("streams") or [])
+    return _primary_audio_stream(data) is not None
+
+
+def is_aac_audio(data: dict) -> bool:
+    audio = _primary_audio_stream(data)
+    return audio is not None and (audio.get("codec_name") or "").lower() == "aac"
+
+
+def can_remux_copy(data: dict) -> bool:
+    video = _primary_video_stream(data)
+    if video is None:
+        return False
+    if (video.get("codec_name") or "").lower() != "h264":
+        return False
+    if (video.get("pix_fmt") or "").lower() not in ("yuv420p", "yuvj420p"):
+        return False
+    if _rotation(video) % 360 != 0:
+        return False
+    width = int(video.get("width") or 0)
+    height = int(video.get("height") or 0)
+    if width <= 0 or height <= 0 or min(width, height) > _MAX_REMUX_SHORT_EDGE:
+        return False
+    raw_bitrate = video.get("bit_rate") or (data.get("format") or {}).get("bit_rate")
+    if raw_bitrate:
+        try:
+            if int(float(raw_bitrate)) > _MAX_REMUX_BITRATE:
+                return False
+        except (TypeError, ValueError):
+            pass
+    return True
 
 
 def parse_probe_metadata(data: dict) -> Optional[VideoMetadata]:
@@ -267,14 +312,17 @@ class FFmpegTranscoder:
             ]
             probe = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             meta = None
-            # Assume audio when the probe fails, matching the old behavior.
             has_audio = True
+            copy_audio = False
+            remux_eligible = False
             rotated = False
             probed_streams = False
             try:
                 probe_data = json.loads(probe.stdout)
                 meta = parse_probe_metadata(probe_data)
                 has_audio = has_audio_stream(probe_data)
+                copy_audio = is_aac_audio(probe_data)
+                remux_eligible = can_remux_copy(probe_data)
                 rotated = is_rotated_90(probe_data)
                 probed_streams = bool(probe_data.get("streams"))
             except (ValueError, TypeError, IndexError, json.JSONDecodeError):
@@ -304,40 +352,46 @@ class FFmpegTranscoder:
 
             backend = resolve_backend(self.hwaccel, self.vaapi_device)
 
-            # ffmpeg doesn't autorotate VAAPI-decoded frames, so 90°-rotated
-            # phone footage skips full-GPU decode and starts at hwupload.
-            initial_hw_decode = backend == "vaapi" and not rotated
+            initial_hw_decode = backend in ("vaapi", "nvenc", "qsv") and not rotated
             logger.info(
-                "Starting HLS transcode: backend=%s hw_decode=%s",
+                "Starting HLS transcode: backend=%s hw_decode=%s remux=%s",
                 backend,
                 initial_hw_decode,
+                remux_eligible,
             )
-            if backend == "vaapi":
-                attempts = [
-                    ("vaapi", True, "vaapi-full-hw"),
-                    ("vaapi", False, "vaapi-hwupload"),
-                    ("software", False, "software"),
-                ][0 if initial_hw_decode else 1:]
-            elif backend == "software":
-                attempts = [("software", False, "software")]
-            else:
-                attempts = [
-                    (backend, False, backend),
+            attempts: list[tuple[str, bool, str]] = []
+            if remux_eligible:
+                attempts.append(("remux", False, "remux-copy"))
+            if backend in ("vaapi", "nvenc", "qsv"):
+                hw_attempts = [
+                    (backend, True, f"{backend}-full-hw"),
+                    (backend, False, f"{backend}-hwupload"),
                     ("software", False, "software"),
                 ]
+                attempts.extend(hw_attempts[0 if initial_hw_decode else 1:])
+            else:
+                attempts.append(("software", False, "software"))
 
-            # Timeout scales with expected duration - 4 hours for very large files
             for attempt_index, (attempt_backend, hw_decode, mode_name) in enumerate(attempts):
-                ffmpeg_cmd = build_hls_command(
-                    input_url,
-                    qualities,
-                    quality_map,
-                    hls_dir,
-                    attempt_backend,
-                    self.vaapi_device,
-                    hw_decode=hw_decode,
-                    has_audio=has_audio,
-                )
+                if attempt_backend == "remux":
+                    ffmpeg_cmd = build_remux_hls_command(
+                        input_url,
+                        hls_dir,
+                        has_audio=has_audio,
+                        copy_audio=copy_audio,
+                    )
+                else:
+                    ffmpeg_cmd = build_hls_command(
+                        input_url,
+                        qualities,
+                        quality_map,
+                        hls_dir,
+                        attempt_backend,
+                        self.vaapi_device,
+                        hw_decode=hw_decode,
+                        has_audio=has_audio,
+                        copy_audio=copy_audio,
+                    )
                 try:
                     self._run_ffmpeg_with_progress(ffmpeg_cmd, duration, progress_callback)
                 except subprocess.CalledProcessError as error:
@@ -362,7 +416,7 @@ class FFmpegTranscoder:
             thumb_cmd = [
                 "ffmpeg", "-y", "-ss", f"{min(1.0, duration / 2):.3f}", "-i", input_url,
                 "-map", "0:V:0", "-vf", THUMBNAIL_VF,
-                "-q:v", "2", "-frames:v", "1", str(thumb_path),
+                "-q:v", "4", "-frames:v", "1", str(thumb_path),
             ]
             thumbnail_key: str | None = None
             try:

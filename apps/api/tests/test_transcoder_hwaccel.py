@@ -10,10 +10,16 @@ import pytest
 
 from packages.transcoder import hwaccel
 from packages.transcoder.base import TranscodeJob, TranscodeResult
-from packages.transcoder.ffmpeg_transcoder import _parse_progress_percent, _stderr_tail
+from packages.transcoder.ffmpeg_transcoder import (
+    _parse_progress_percent,
+    _stderr_tail,
+    can_remux_copy,
+)
 from packages.transcoder.hwaccel import (
     BACKENDS,
+    HLS_SEGMENT_SECONDS,
     build_hls_command,
+    build_remux_hls_command,
     resolve_backend,
     select_backend,
 )
@@ -87,8 +93,11 @@ class TestRuntimeFallback:
         [
             (
                 "nvenc",
-                [("nvenc", b"nvenc stderr")],
-                [("nvenc", False), ("software", False)],
+                [
+                    ("nvenc-full-hw", b"nvenc full-hw stderr"),
+                    ("nvenc-hwupload", b"nvenc stderr"),
+                ],
+                [("nvenc", True), ("nvenc", False), ("software", False)],
             ),
             (
                 "vaapi",
@@ -128,11 +137,12 @@ class TestRuntimeFallback:
             device: str,
             hw_decode: bool = False,
             has_audio: bool = True,
+            copy_audio: bool = False,
         ) -> list[str]:
             build_modes.append((backend, hw_decode))
             hls_dirs.append(hls_dir)
-            if backend == "vaapi":
-                mode = "vaapi-full-hw" if hw_decode else "vaapi-hwupload"
+            if backend in ("vaapi", "nvenc", "qsv"):
+                mode = f"{backend}-full-hw" if hw_decode else f"{backend}-hwupload"
             else:
                 mode = backend
             return ["ffmpeg-hls", mode]
@@ -191,7 +201,7 @@ class TestRuntimeFallback:
         ]
         assert any(
             f"backend={resolved_backend}" in message
-            and f"hw_decode={resolved_backend == 'vaapi'}" in message
+            and "hw_decode=True" in message
             for message in info_messages
         )
         warnings = [
@@ -298,10 +308,14 @@ class TestBuildHlsCommand:
             "pad=ceil(iw/2)*2:ceil(ih/2)*2[360p]"
         )
         expected_hls_tail = [
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
             "-f",
             "hls",
             "-hls_time",
-            "2",
+            str(HLS_SEGMENT_SECONDS),
             "-hls_playlist_type",
             "vod",
             "-hls_flags",
@@ -318,7 +332,11 @@ class TestBuildHlsCommand:
         ]
 
         assert "libx264" in cmd
-        assert cmd[cmd.index("-crf") + 1] == "20"
+        assert cmd[cmd.index("-crf:v:0") + 1] == "20"
+        assert cmd[cmd.index("-crf:v:1") + 1] == "22"
+        assert cmd[cmd.index("-crf:v:2") + 1] == "26"
+        assert cmd[cmd.index("-preset:v:0") + 1] == "veryfast"
+        assert cmd[cmd.index("-pix_fmt:v:0") + 1] == "yuv420p"
         assert _filter_complex(cmd) == expected_filter
         assert "-vaapi_device" not in cmd
         assert cmd[-len(expected_hls_tail) :] == expected_hls_tail
@@ -330,9 +348,21 @@ class TestBuildHlsCommand:
         cmd = _build("nvenc", tmp_path)
 
         assert "h264_nvenc" in cmd
-        assert "-cq" in cmd
+        assert "-cq:v:0" in cmd
         assert "hwupload" not in _filter_complex(cmd)
         assert "-vaapi_device" not in cmd
+
+    def test_build_hls_command_nvenc_hw_decode_uses_cuda_scale(self, tmp_path: Path) -> None:
+        cmd = _build("nvenc", tmp_path, hw_decode=True)
+        filter_complex = _filter_complex(cmd)
+        input_index = cmd.index("-i")
+        assert cmd[input_index - 4 : input_index] == [
+            "-hwaccel",
+            "cuda",
+            "-hwaccel_output_format",
+            "cuda",
+        ]
+        assert "scale_cuda=w=1920:h=1080" in filter_complex
 
     def test_build_hls_command_vaapi_adds_device_encoder_and_upload_filter(
         self,
@@ -342,6 +372,8 @@ class TestBuildHlsCommand:
 
         assert "-vaapi_device" in cmd
         assert "h264_vaapi" in cmd
+        assert "-qp:v:0" in cmd
+        assert "-qp:v:2" in cmd
         assert ",format=nv12,hwupload" in _filter_complex(cmd)
 
     def test_build_hls_command_vaapi_hw_decode_uses_gpu_decode_and_scale(
@@ -372,37 +404,58 @@ class TestBuildHlsCommand:
         assert "hwupload" not in filter_complex
         assert "pad=" not in filter_complex
 
-    def test_build_hls_command_vaapi_hw_decode_false_matches_legacy_argv(self) -> None:
-        cmd = build_hls_command(
-            "https://example.test/input.mp4",
-            QUALITIES,
-            QUALITY_MAP,
-            "/tmp/hls",
-            "vaapi",
-            hw_decode=False,
-        )
-
-        # Identical to the pre-hwdecode argv apart from the stream selector, which
-        # now skips attached cover art ([0:V:0] instead of [v:0]).
-        legacy = [arg.replace("[0:V:0]", "[v:0]") for arg in cmd]
-        assert hashlib.sha256("\0".join(legacy).encode()).hexdigest() == (
-            "19a71a171d80477df52217bd97fbabd92eeddaba5081d23439970688fa84648e"
-        )
-
-    @pytest.mark.parametrize("backend", ["software", "nvenc", "qsv"])
-    def test_build_hls_command_hw_decode_is_ignored_for_non_vaapi_backends(
-        self,
-        backend: str,
-        tmp_path: Path,
-    ) -> None:
+    def test_build_hls_command_software_ignores_hw_decode(self, tmp_path: Path) -> None:
         assert build_hls_command(
             "https://example.test/input.mp4",
             QUALITIES,
             QUALITY_MAP,
             tmp_path,
-            backend,
+            "software",
             hw_decode=True,
-        ) == _build(backend, tmp_path)
+        ) == _build("software", tmp_path)
+
+    def test_build_hls_command_copy_audio_avoids_reencode(self, tmp_path: Path) -> None:
+        cmd = build_hls_command(
+            "https://example.test/input.mp4",
+            QUALITIES,
+            QUALITY_MAP,
+            tmp_path,
+            "software",
+            has_audio=True,
+            copy_audio=True,
+        )
+        assert cmd[cmd.index("-c:a") + 1] == "copy"
+
+    def test_build_remux_hls_command_stream_copies_video_and_audio(self, tmp_path: Path) -> None:
+        cmd = build_remux_hls_command(
+            "https://example.test/input.mp4",
+            tmp_path,
+            has_audio=True,
+            copy_audio=True,
+        )
+        assert cmd[cmd.index("-c:v") + 1] == "copy"
+        assert cmd[cmd.index("-c:a") + 1] == "copy"
+        assert cmd[cmd.index("-var_stream_map") + 1] == "v:0,a:0"
+
+    def test_can_remux_copy_checks_codec_pix_fmt_rotation_and_bounds(self) -> None:
+        valid = {
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "pix_fmt": "yuv420p",
+                    "width": 1920,
+                    "height": 1080,
+                    "bit_rate": "8000000",
+                }
+            ]
+        }
+        assert can_remux_copy(valid) is True
+        assert can_remux_copy({"streams": [{**valid["streams"][0], "width": 3840, "height": 2160}]}) is False
+        assert can_remux_copy({"streams": [{**valid["streams"][0], "codec_name": "hevc"}]}) is False
+        assert can_remux_copy({"streams": [{**valid["streams"][0], "pix_fmt": "yuv422p10le"}]}) is False
+        assert can_remux_copy({"streams": [{**valid["streams"][0], "tags": {"rotate": "90"}}]}) is False
+        assert can_remux_copy({"streams": [{**valid["streams"][0], "bit_rate": "40000000"}]}) is False
 
     def test_build_hls_command_qsv_adds_device_encoder_and_upload_filter(
         self,
