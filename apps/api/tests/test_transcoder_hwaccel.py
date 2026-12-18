@@ -216,6 +216,53 @@ class TestRuntimeFallback:
             assert mode in warning
             assert stderr_text in warning
 
+    @pytest.mark.parametrize(
+        ("resolved_backend", "expect_4k"),
+        [("software", False), ("vaapi", True)],
+    )
+    def test_4k_rung_only_enabled_on_hardware_backends(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        resolved_backend: str,
+        expect_4k: bool,
+    ) -> None:
+        from packages.transcoder import ffmpeg_transcoder
+
+        seen_qualities: list[list[str]] = []
+
+        def fake_build(input_url, qualities, quality_map, hls_dir, backend, device, **kwargs):
+            seen_qualities.append(list(qualities))
+            return ["ffmpeg-ok"]
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == "ffprobe":
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout='{"streams":[{"codec_type":"video","codec_name":"hevc","width":3840,"height":2160,"duration":"5.0"}]}',
+                    stderr="",
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(ffmpeg_transcoder, "resolve_backend", lambda s, d: resolved_backend)
+        monkeypatch.setattr(ffmpeg_transcoder, "build_hls_command", fake_build)
+        monkeypatch.setattr(ffmpeg_transcoder.subprocess, "run", fake_run)
+
+        s3 = SimpleNamespace(
+            generate_presigned_url=lambda *a, **k: "https://example.test/4k.mp4",
+            upload_file=lambda *a, **k: None,
+        )
+        transcoder = ffmpeg_transcoder.FFmpegTranscoder(s3, "freeframe-test")
+        job = TranscodeJob(
+            version_id="v4k",
+            input_s3_key="raw/4k.mp4",
+            output_s3_prefix="processed/4k",
+            qualities=["2160p", "1080p", "720p", "360p"],
+        )
+        res = transcoder.transcode(job)
+        assert res.success is True
+        assert ("2160p" in seen_qualities[0]) is expect_4k
+
 
 class TestTaskSettingsWiring:
     def test_process_video_passes_settings_to_transcoder(

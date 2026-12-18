@@ -31,13 +31,7 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or deactivated")
     return user
 
-def get_optional_user(
-    request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_bearer_scheme),
-    db: Session = Depends(get_db),
-) -> Optional[User]:
-    """Returns the authenticated user if a valid token is provided, None otherwise."""
-    token = credentials.credentials if credentials else request.cookies.get(ACCESS_COOKIE)
+def resolve_user_from_token(db: Session, token: Optional[str]) -> Optional[User]:
     if not token:
         return None
     if token.startswith(TOKEN_PREFIX):
@@ -52,6 +46,15 @@ def get_optional_user(
         return user
     except Exception:
         return None
+
+
+def get_optional_user(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    token = credentials.credentials if credentials else request.cookies.get(ACCESS_COOKIE)
+    return resolve_user_from_token(db, token)
 
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:

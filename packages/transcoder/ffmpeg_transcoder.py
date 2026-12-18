@@ -339,9 +339,14 @@ class FFmpegTranscoder:
                 )
             duration = meta.duration_seconds if meta else 0.0
 
-            # 2. Build the quality ladder from the source's display size
+            backend = resolve_backend(self.hwaccel, self.vaapi_device)
+            requested_qualities = (
+                [q for q in job.qualities if q != "2160p"] or job.qualities
+                if backend == "software"
+                else job.qualities
+            )
             quality_map = plan_renditions(
-                job.qualities,
+                requested_qualities,
                 meta.width if meta else 0,
                 meta.height if meta else 0,
             )
@@ -349,8 +354,6 @@ class FFmpegTranscoder:
 
             hls_dir = work_dir / "hls"
             hls_dir.mkdir()
-
-            backend = resolve_backend(self.hwaccel, self.vaapi_device)
 
             initial_hw_decode = backend in ("vaapi", "nvenc", "qsv") and not rotated
             logger.info(

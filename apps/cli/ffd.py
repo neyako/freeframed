@@ -355,8 +355,8 @@ def cmd_upload(args):
         with path.open("rb") as f:
             f.seek(offset)
             chunk = f.read(CHUNK_BYTES)
-        url, from_batch = get_part_url(part_num)
-        try:
+
+        def put_chunk(url: str) -> str:
             req = urllib.request.Request(
                 url,
                 data=chunk,
@@ -364,21 +364,18 @@ def cmd_upload(args):
                 headers={"Content-Type": "application/octet-stream"},
             )
             with urllib.request.urlopen(req, timeout=300) as resp:
-                etag = resp.headers["ETag"]
+                return resp.headers["ETag"]
+
+        url, from_batch = get_part_url(part_num)
+        try:
+            etag = put_chunk(url)
         except urllib.error.HTTPError as exc:
             if not from_batch or exc.code < 400 or exc.code >= 500:
                 raise
             with batch_lock:
                 url_cache.clear()
             fresh_url, _ = get_part_url(part_num, force_fresh=True)
-            req = urllib.request.Request(
-                fresh_url,
-                data=chunk,
-                method="PUT",
-                headers={"Content-Type": "application/octet-stream"},
-            )
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                etag = resp.headers["ETag"]
+            etag = put_chunk(fresh_url)
         with progress_lock:
             uploaded_bytes += len(chunk)
             pct = uploaded_bytes / size if size > 0 else 1.0

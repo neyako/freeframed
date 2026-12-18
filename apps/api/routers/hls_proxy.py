@@ -14,9 +14,10 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import SessionLocal
+from ..middleware.auth import resolve_user_from_token
 from ..models.asset import Asset, AssetVersion, MediaFile
-from ..models.user import User, UserStatus
-from ..services.auth_service import decode_token, get_user_by_id
+from ..models.user import User
+from ..services.auth_service import ACCESS_COOKIE, get_user_by_id
 from ..services.permissions import require_asset_access, validate_asset_in_share, validate_share_link_with_session
 from ..services.s3_service import (
     generate_internal_presigned_get_path,
@@ -111,20 +112,8 @@ def _extract_request_user(db: Session, request: Request | None) -> User | None:
     if auth_header.lower().startswith("bearer "):
         raw_token = auth_header[7:].strip() or None
     if not raw_token:
-        raw_token = request.cookies.get("ff_access")
-    if not raw_token:
-        return None
-    decoded = decode_token(raw_token)
-    if not decoded or decoded.get("type") != "access":
-        return None
-    try:
-        user_id = uuid.UUID(decoded["sub"])
-    except (KeyError, ValueError):
-        return None
-    user = get_user_by_id(db, user_id)
-    if not user or user.status == UserStatus.deactivated:
-        return None
-    return user
+        raw_token = request.cookies.get(ACCESS_COOKIE)
+    return resolve_user_from_token(db, raw_token)
 
 
 def _payload_user(db: Session, payload: dict, current_user: User | None) -> User | None:
@@ -164,7 +153,7 @@ def _revalidate_hls_token(db: Session, payload: dict, current_user: User | None)
 def _auth_cache_key(token: str, request: Request | None) -> str:
     auth_part = ""
     if request is not None:
-        auth_part = request.headers.get("authorization", "") or request.cookies.get("ff_access", "")
+        auth_part = request.headers.get("authorization", "") or request.cookies.get(ACCESS_COOKIE, "")
     return hashlib.sha256(f"{token}\0{auth_part}".encode("utf-8")).hexdigest()
 
 

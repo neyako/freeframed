@@ -4,7 +4,8 @@ from fastapi.responses import StreamingResponse
 import uuid
 from typing import Optional
 from ..database import SessionLocal
-from ..services.auth_service import decode_token, get_user_by_id
+from ..middleware.auth import resolve_user_from_token
+from ..services.auth_service import ACCESS_COOKIE, get_user_by_id
 from ..models.user import UserStatus
 from ..services.event_service import event_stream
 from ..models.project import ProjectRole
@@ -43,18 +44,9 @@ def _authenticate_listener(
     if not raw_token:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
 
-    payload = decode_token(raw_token)
-    if not payload or payload.get("type") != "access":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
-
-    try:
-        user_id = uuid.UUID(payload["sub"])
-    except (KeyError, ValueError):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
-
     db = SessionLocal()
     try:
-        user = get_user_by_id(db, user_id)
+        user = resolve_user_from_token(db, raw_token)
         if not user or user.status == UserStatus.deactivated:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
         require_project_role(db, project_id, user, ProjectRole.editor)
@@ -73,7 +65,7 @@ async def stream_events(
         _authenticate_listener,
         project_id,
         request.headers.get("authorization", ""),
-        request.cookies.get("ff_access"),
+        request.cookies.get(ACCESS_COOKIE),
         token,
     )
 

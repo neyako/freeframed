@@ -93,13 +93,6 @@ function isRetryable(err: unknown): boolean {
   return true
 }
 
-/**
- * Uploads one part, retrying with exponential backoff and jitter. A large file
- * is hundreds of PUTs; one transient 5xx or a brief network drop used to fail
- * the whole upload and throw away everything already sent. The presigned URL is
- * fetched on every attempt because it expires after an hour and a long upload
- * can outlive a URL fetched before a long backoff. A cancel is never retried.
- */
 interface CachedPartUrl {
   url: string
   fetchedAt: number
@@ -123,18 +116,15 @@ class LazyPartUrlCache {
   async getFresh(partNumber: number): Promise<string | undefined> {
     if (this.totalChunks <= 1 || this.batchDisabled) return undefined
 
+    while (this.inflight) {
+      await this.inflight
+      if (this.batchDisabled) return undefined
+    }
+
     const now = Date.now()
     const hit = this.cache.get(partNumber)
     if (hit && now - hit.fetchedAt < PRESIGN_MAX_AGE_MS) {
       return hit.url
-    }
-
-    if (this.inflight) {
-      await this.inflight
-      const afterWait = this.cache.get(partNumber)
-      if (afterWait && Date.now() - afterWait.fetchedAt < PRESIGN_MAX_AGE_MS) {
-        return afterWait.url
-      }
     }
 
     const batchStart = partNumber

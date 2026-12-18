@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 from starlette.requests import Request
 
 from apps.api.config import settings
-from apps.api.routers import hls_proxy
+from apps.api.models.user import UserStatus
+from apps.api.routers import events, hls_proxy
 from apps.api.services import approval_service, s3_service
 
 
@@ -134,3 +135,23 @@ def test_get_active_version_only_locks_when_requested() -> None:
     write_query.with_for_update.return_value.first.return_value = SimpleNamespace(id=version_id)
     approval_service.get_active_version(write_db, asset, version_id, for_update=True)
     write_query.with_for_update.assert_called_once()
+
+
+def test_sse_authenticate_listener_accepts_agent_api_token() -> None:
+    agent_id = uuid.uuid4()
+    project_id = uuid.uuid4()
+    fake_db = MagicMock()
+    fake_agent = SimpleNamespace(id=agent_id, status=UserStatus.active, is_agent=True)
+
+    with (
+        patch.object(events, "SessionLocal", return_value=fake_db),
+        patch("apps.api.middleware.auth.user_for_api_token", return_value=fake_agent) as lookup,
+        patch.object(events, "require_project_role") as check_role,
+    ):
+        uid = events._authenticate_listener(project_id, "Bearer ffd_secret_token", None, None)
+
+    assert uid == agent_id
+    lookup.assert_called_once_with(fake_db, "ffd_secret_token")
+    check_role.assert_called_once()
+    fake_db.close.assert_called_once()
+
