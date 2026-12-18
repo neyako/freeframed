@@ -7,7 +7,8 @@ const SMALL_CHUNK_SIZE = 10 * 1024 * 1024
 const LARGE_CHUNK_SIZE = 32 * 1024 * 1024
 const LARGE_FILE_THRESHOLD = 200 * 1024 * 1024
 const UPLOAD_CONCURRENCY = 4
-const PRESIGN_BATCH_SIZE = 100
+const PRESIGN_BATCH_SIZE = 32
+const PRESIGN_MAX_AGE_MS = 45 * 60 * 1000
 
 function chunkSizeForFile(fileSize: number): number {
   return fileSize > LARGE_FILE_THRESHOLD ? LARGE_CHUNK_SIZE : SMALL_CHUNK_SIZE
@@ -99,13 +100,89 @@ function isRetryable(err: unknown): boolean {
  * fetched on every attempt because it expires after an hour and a long upload
  * can outlive a URL fetched before a long backoff. A cancel is never retried.
  */
+interface CachedPartUrl {
+  url: string
+  fetchedAt: number
+}
+
+class LazyPartUrlCache {
+  private readonly cache = new Map<number, CachedPartUrl>()
+  private batchDisabled = false
+  private inflight: Promise<void> | null = null
+
+  constructor(
+    private readonly s3Key: string,
+    private readonly uploadId: string,
+    private readonly totalChunks: number,
+  ) {}
+
+  invalidate(): void {
+    this.cache.clear()
+  }
+
+  async getFresh(partNumber: number): Promise<string | undefined> {
+    if (this.totalChunks <= 1 || this.batchDisabled) return undefined
+
+    const now = Date.now()
+    const hit = this.cache.get(partNumber)
+    if (hit && now - hit.fetchedAt < PRESIGN_MAX_AGE_MS) {
+      return hit.url
+    }
+
+    if (this.inflight) {
+      await this.inflight
+      const afterWait = this.cache.get(partNumber)
+      if (afterWait && Date.now() - afterWait.fetchedAt < PRESIGN_MAX_AGE_MS) {
+        return afterWait.url
+      }
+    }
+
+    const batchStart = partNumber
+    const batchEnd = Math.min(this.totalChunks, batchStart + PRESIGN_BATCH_SIZE - 1)
+    const partNumbers: number[] = []
+    for (let n = batchStart; n <= batchEnd; n++) partNumbers.push(n)
+
+    let resolveInflight: () => void = () => {}
+    this.inflight = new Promise<void>((resolve) => {
+      resolveInflight = resolve
+    })
+
+    try {
+      const res = await api.post<{ parts?: Array<{ part_number: number; presigned_url: string }> }>(
+        '/upload/presign-parts',
+        { s3_key: this.s3Key, upload_id: this.uploadId, part_numbers: partNumbers },
+      )
+      if (!Array.isArray(res?.parts) || res.parts.length === 0) {
+        this.batchDisabled = true
+        return undefined
+      }
+      const fetchedAt = Date.now()
+      for (const item of res.parts) {
+        if (item?.presigned_url) {
+          this.cache.set(item.part_number, { url: item.presigned_url, fetchedAt })
+        }
+      }
+      return this.cache.get(partNumber)?.url
+    } catch (err) {
+      if (err instanceof ApiError && isPermanentStatus(err.status) && err.status !== 404 && err.status !== 405) {
+        throw err
+      }
+      this.batchDisabled = true
+      return undefined
+    } finally {
+      this.inflight = null
+      resolveInflight()
+    }
+  }
+}
+
 async function uploadPart(
   file: File,
   s3Key: string,
   uploadId: string,
   partNumber: number,
   chunkSize: number,
-  initialUrl: string | undefined,
+  urlCache: LazyPartUrlCache,
   signal: AbortSignal,
   onFraction: (fraction: number) => void,
 ): Promise<string> {
@@ -114,8 +191,13 @@ async function uploadPart(
   let lastError: unknown
 
   for (let attempt = 1; attempt <= PART_MAX_ATTEMPTS; attempt++) {
+    let usedPrefetched = false
     try {
-      let presignedUrl = attempt === 1 ? initialUrl : undefined
+      let presignedUrl: string | undefined
+      if (attempt === 1) {
+        presignedUrl = await urlCache.getFresh(partNumber)
+        usedPrefetched = Boolean(presignedUrl)
+      }
       if (!presignedUrl) {
         const res = await api.post<{ presigned_url: string }>('/upload/presign-part', {
           s3_key: s3Key,
@@ -127,7 +209,13 @@ async function uploadPart(
       const { etag } = await putPartWithProgress(presignedUrl, chunk, signal, onFraction)
       return etag
     } catch (err) {
-      if (signal.aborted || isAbortError(err) || !isRetryable(err)) throw err
+      if (signal.aborted || isAbortError(err)) throw err
+      if (usedPrefetched && (err as PartUploadError)?.permanent && attempt < PART_MAX_ATTEMPTS) {
+        urlCache.invalidate()
+        lastError = err
+        continue
+      }
+      if (!isRetryable(err)) throw err
       lastError = err
       if (attempt === PART_MAX_ATTEMPTS) break
       const delay = PART_RETRY_BASE_MS * 2 ** (attempt - 1) + Math.random() * 250
@@ -135,36 +223,6 @@ async function uploadPart(
     }
   }
   throw lastError
-}
-
-async function fetchBatchPresignedUrls(
-  s3Key: string,
-  uploadId: string,
-  partNumbers: number[],
-): Promise<Map<number, string>> {
-  const map = new Map<number, string>()
-  if (partNumbers.length <= 1) return map
-  for (let i = 0; i < partNumbers.length; i += PRESIGN_BATCH_SIZE) {
-    const batch = partNumbers.slice(i, i + PRESIGN_BATCH_SIZE)
-    try {
-      const res = await api.post<{ parts?: Array<{ part_number: number; presigned_url: string }> }>(
-        '/upload/presign-parts',
-        { s3_key: s3Key, upload_id: uploadId, part_numbers: batch },
-      )
-      if (!Array.isArray(res?.parts) || res.parts.length === 0) {
-        return map
-      }
-      for (const item of res.parts) {
-        if (item?.presigned_url) map.set(item.part_number, item.presigned_url)
-      }
-    } catch (err) {
-      if (err instanceof ApiError && isPermanentStatus(err.status) && err.status !== 404 && err.status !== 405) {
-        throw err
-      }
-      return map
-    }
-  }
-  return map
 }
 
 export async function uploadAllParts(
@@ -180,8 +238,7 @@ export async function uploadAllParts(
 
   const chunkSize = chunkSizeForFile(file.size)
   const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize))
-  const partNumbers = Array.from({ length: totalChunks }, (_, idx) => idx + 1)
-  const preloadedUrls = await fetchBatchPresignedUrls(s3Key, uploadId, partNumbers)
+  const urlCache = new LazyPartUrlCache(s3Key, uploadId, totalChunks)
 
   const batchController = new AbortController()
   const onOuterAbort = () => batchController.abort()
@@ -217,7 +274,7 @@ export async function uploadAllParts(
           uploadId,
           partNumber,
           chunkSize,
-          preloadedUrls.get(partNumber),
+          urlCache,
           batchController.signal,
           (fraction) => {
             partFractions[idx] = fraction

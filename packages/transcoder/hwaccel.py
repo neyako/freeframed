@@ -177,23 +177,44 @@ def build_hls_command(
     hw_decode: bool = False,
     has_audio: bool = True,
     copy_audio: bool = False,
+    copy_top_video: bool = False,
 ) -> list[str]:
+    if copy_top_video and len(qualities) == 1:
+        return build_remux_hls_command(
+            input_url,
+            hls_dir,
+            has_audio=has_audio,
+            copy_audio=copy_audio,
+        )
+
     hls_path = os.fspath(hls_dir)
-    split_outputs = "".join(f"[v{index}]" for index in range(len(qualities)))
     suffix = _filter_suffix(backend)
-    use_hw_decode = backend in ("vaapi", "nvenc", "qsv") and hw_decode
-    filter_complex = f"[0:V:0]split={len(qualities)}{split_outputs};"
+    use_hw_decode = backend in ("vaapi", "nvenc", "qsv") and hw_decode and not copy_top_video
+    encode_qualities = qualities[1:] if copy_top_video else qualities
+
     filter_branches: list[str] = []
-    for index, quality in enumerate(qualities):
-        scale = quality_map[quality][0]
+    if len(encode_qualities) == 1:
+        scale = quality_map[encode_qualities[0]][0]
         if use_hw_decode:
-            filter_branches.append(_hw_scale_filter(backend, index, scale, quality))
+            filter_complex = _hw_scale_filter(backend, 0, scale, encode_qualities[0]).replace("[v0]", "[0:V:0]", 1)
         else:
-            filter_branches.append(
-                f"[v{index}]scale={scale}:force_original_aspect_ratio=decrease,"
-                f"pad=ceil(iw/2)*2:ceil(ih/2)*2{suffix}[{quality}]"
+            filter_complex = (
+                f"[0:V:0]scale={scale}:force_original_aspect_ratio=decrease,"
+                f"pad=ceil(iw/2)*2:ceil(ih/2)*2{suffix}[{encode_qualities[0]}]"
             )
-    filter_complex += ";".join(filter_branches)
+    else:
+        split_outputs = "".join(f"[v{index}]" for index in range(len(encode_qualities)))
+        filter_complex = f"[0:V:0]split={len(encode_qualities)}{split_outputs};"
+        for index, quality in enumerate(encode_qualities):
+            scale = quality_map[quality][0]
+            if use_hw_decode:
+                filter_branches.append(_hw_scale_filter(backend, index, scale, quality))
+            else:
+                filter_branches.append(
+                    f"[v{index}]scale={scale}:force_original_aspect_ratio=decrease,"
+                    f"pad=ceil(iw/2)*2:ceil(ih/2)*2{suffix}[{quality}]"
+                )
+        filter_complex += ";".join(filter_branches)
 
     cmd = ["ffmpeg", "-y"]
     cmd += _global_args(backend, device)
@@ -203,11 +224,18 @@ def build_hls_command(
 
     for index, quality in enumerate(qualities):
         _scale, quality_target = quality_map[quality]
-        cmd += ["-map", f"[{quality}]"]
-        if has_audio:
-            cmd += ["-map", "a:0"]
-        cmd += _encoder_args(backend, index, quality_target)
-        cmd += [f"-force_key_frames:v:{index}", f"expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})"]
+        if copy_top_video and index == 0:
+            cmd += ["-map", "0:V:0"]
+            if has_audio:
+                cmd += ["-map", "a:0"]
+            cmd += ["-c:v:0", "copy"]
+        else:
+            cmd += ["-map", f"[{quality}]"]
+            if has_audio:
+                cmd += ["-map", "a:0"]
+            cmd += _encoder_args(backend, index, quality_target)
+            keyframe_expr = "source" if copy_top_video else f"expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})"
+            cmd += [f"-force_key_frames:v:{index}", keyframe_expr]
 
     if has_audio:
         cmd += ["-c:a", "copy"] if copy_audio else ["-c:a", "aac", "-b:a", "128k"]

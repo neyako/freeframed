@@ -359,20 +359,23 @@ class FFmpegTranscoder:
                 initial_hw_decode,
                 remux_eligible,
             )
-            attempts: list[tuple[str, bool, str]] = []
+            attempts: list[tuple[str, bool, str, bool]] = []
             if remux_eligible:
-                attempts.append(("remux", False, "remux-copy"))
+                if len(qualities) == 1:
+                    attempts.append(("remux", False, "remux-copy", True))
+                else:
+                    attempts.append((backend, False, f"{backend}-copy-top", True))
             if backend in ("vaapi", "nvenc", "qsv"):
                 hw_attempts = [
-                    (backend, True, f"{backend}-full-hw"),
-                    (backend, False, f"{backend}-hwupload"),
-                    ("software", False, "software"),
+                    (backend, True, f"{backend}-full-hw", False),
+                    (backend, False, f"{backend}-hwupload", False),
+                    ("software", False, "software", False),
                 ]
                 attempts.extend(hw_attempts[0 if initial_hw_decode else 1:])
             else:
-                attempts.append(("software", False, "software"))
+                attempts.append(("software", False, "software", False))
 
-            for attempt_index, (attempt_backend, hw_decode, mode_name) in enumerate(attempts):
+            for attempt_index, (attempt_backend, hw_decode, mode_name, copy_top_video) in enumerate(attempts):
                 if attempt_backend == "remux":
                     ffmpeg_cmd = build_remux_hls_command(
                         input_url,
@@ -391,6 +394,7 @@ class FFmpegTranscoder:
                         hw_decode=hw_decode,
                         has_audio=has_audio,
                         copy_audio=copy_audio,
+                        copy_top_video=copy_top_video,
                     )
                 try:
                     self._run_ffmpeg_with_progress(ffmpeg_cmd, duration, progress_callback)

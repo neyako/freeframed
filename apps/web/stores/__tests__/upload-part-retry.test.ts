@@ -101,6 +101,21 @@ describe('uploadAllParts retries', () => {
     expect(retryPresigns).toHaveLength(2)
   })
 
+  it('recovers with a fresh single-part URL when a pre-fetched batch URL expires with 403', async () => {
+    puts = [403, 200, 200]
+    const done = upload()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(done).resolves.toEqual([
+      { PartNumber: 1, ETag: '"etag"' },
+      { PartNumber: 2, ETag: '"etag"' },
+    ])
+    expect(sent).toBe(3)
+    const freshPresigns = vi
+      .mocked(api.post)
+      .mock.calls.filter(([path]) => path === '/upload/presign-part')
+    expect(freshPresigns.length).toBeGreaterThanOrEqual(1)
+  })
+
   it('does not retry a rejected request', async () => {
     puts = [403]
     await expect(upload(new AbortController(), singlePartFile)).rejects.toThrow('Part failed: 403')

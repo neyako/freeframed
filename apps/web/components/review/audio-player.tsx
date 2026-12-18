@@ -183,7 +183,13 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
     })
 
     ws.on('play', () => setIsPlaying(true))
-    ws.on('pause', () => setIsPlaying(false))
+    ws.on('pause', () => {
+      setIsPlaying(false)
+      const time = ws.getCurrentTime()
+      lastAudioTickRef.current = performance.now()
+      setCurrentTime(time)
+      setPlayheadTime(time)
+    })
     ws.on('finish', () => {
       setIsPlaying(false)
       setCurrentTime(ws.getDuration())

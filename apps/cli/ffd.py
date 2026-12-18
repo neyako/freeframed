@@ -308,23 +308,43 @@ def cmd_upload(args):
     total_chunks = max(1, math.ceil(size / CHUNK_BYTES)) if size > 0 else 1
     part_numbers = list(range(1, total_chunks + 1))
 
-    url_by_part: dict[int, str] = {}
-    batch_size = 100
-    for i in range(0, len(part_numbers), batch_size):
-        batch = part_numbers[i : i + batch_size]
-        try:
-            res = client.post(
-                "/upload/presign-parts",
-                {"s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_numbers": batch},
-            )
-            for item in res["parts"]:
-                url_by_part[item["part_number"]] = item["presigned_url"]
-        except FfdError:
-            for n in batch:
-                url_by_part[n] = client.post(
-                    "/upload/presign-part",
-                    {"s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_number": n},
-                )["presigned_url"]
+    url_cache: dict[int, tuple[float, str]] = {}
+    batch_supported = total_chunks > 1
+    batch_lock = threading.Lock()
+    batch_size = 32
+    max_url_age = 45 * 60
+
+    def get_part_url(part_num: int, *, force_fresh: bool = False) -> tuple[str, bool]:
+        nonlocal batch_supported
+        if force_fresh or not batch_supported:
+            url = client.post(
+                "/upload/presign-part",
+                {"s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_number": part_num},
+            )["presigned_url"]
+            return url, False
+        now = time.monotonic()
+        with batch_lock:
+            cached = url_cache.get(part_num)
+            if cached and now - cached[0] < max_url_age:
+                return cached[1], True
+            batch = list(range(part_num, min(total_chunks, part_num + batch_size - 1) + 1))
+            try:
+                res = client.post(
+                    "/upload/presign-parts",
+                    {"s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_numbers": batch},
+                )
+                fetched_at = time.monotonic()
+                for item in res["parts"]:
+                    url_cache[item["part_number"]] = (fetched_at, item["presigned_url"])
+                if part_num in url_cache:
+                    return url_cache[part_num][1], True
+            except FfdError:
+                batch_supported = False
+        url = client.post(
+            "/upload/presign-part",
+            {"s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_number": part_num},
+        )["presigned_url"]
+        return url, False
 
     uploaded_bytes = 0
     progress_lock = threading.Lock()
@@ -335,14 +355,30 @@ def cmd_upload(args):
         with path.open("rb") as f:
             f.seek(offset)
             chunk = f.read(CHUNK_BYTES)
-        req = urllib.request.Request(
-            url_by_part[part_num],
-            data=chunk,
-            method="PUT",
-            headers={"Content-Type": "application/octet-stream"},
-        )
-        with urllib.request.urlopen(req, timeout=300) as resp:
-            etag = resp.headers["ETag"]
+        url, from_batch = get_part_url(part_num)
+        try:
+            req = urllib.request.Request(
+                url,
+                data=chunk,
+                method="PUT",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                etag = resp.headers["ETag"]
+        except urllib.error.HTTPError as exc:
+            if not from_batch or exc.code < 400 or exc.code >= 500:
+                raise
+            with batch_lock:
+                url_cache.clear()
+            fresh_url, _ = get_part_url(part_num, force_fresh=True)
+            req = urllib.request.Request(
+                fresh_url,
+                data=chunk,
+                method="PUT",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                etag = resp.headers["ETag"]
         with progress_lock:
             uploaded_bytes += len(chunk)
             pct = uploaded_bytes / size if size > 0 else 1.0

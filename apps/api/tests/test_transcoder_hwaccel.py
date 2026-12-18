@@ -138,6 +138,7 @@ class TestRuntimeFallback:
             hw_decode: bool = False,
             has_audio: bool = True,
             copy_audio: bool = False,
+            copy_top_video: bool = False,
         ) -> list[str]:
             build_modes.append((backend, hw_decode))
             hls_dirs.append(hls_dir)
@@ -425,6 +426,23 @@ class TestBuildHlsCommand:
             copy_audio=True,
         )
         assert cmd[cmd.index("-c:a") + 1] == "copy"
+
+    def test_build_hls_command_copy_top_video_preserves_lower_adaptive_rungs(self, tmp_path: Path) -> None:
+        cmd = build_hls_command(
+            "https://example.test/input.mp4",
+            QUALITIES,
+            QUALITY_MAP,
+            tmp_path,
+            "software",
+            has_audio=True,
+            copy_audio=True,
+            copy_top_video=True,
+        )
+        assert cmd[cmd.index("-c:v:0") + 1] == "copy"
+        assert cmd[cmd.index("-c:v:1") + 1] == "libx264"
+        assert cmd[cmd.index("-force_key_frames:v:1") + 1] == "source"
+        assert cmd[cmd.index("-force_key_frames:v:2") + 1] == "source"
+        assert cmd[cmd.index("-var_stream_map") + 1] == "v:0,a:0 v:1,a:1 v:2,a:2"
 
     def test_build_remux_hls_command_stream_copies_video_and_audio(self, tmp_path: Path) -> None:
         cmd = build_remux_hls_command(

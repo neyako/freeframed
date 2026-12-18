@@ -155,13 +155,19 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     const onTimeUpdate = () => {
       setCurrentTime(video.currentTime)
       const now = performance.now()
-      if (now - lastStoreSyncRef.current >= 200) {
+      if (video.paused || now - lastStoreSyncRef.current >= 200) {
         lastStoreSyncRef.current = now
         setPlayheadTime(video.currentTime)
       }
       if (video.buffered.length > 0) {
         setBuffered(video.buffered.end(video.buffered.length - 1))
       }
+    }
+
+    const onSeeked = () => {
+      lastStoreSyncRef.current = performance.now()
+      setCurrentTime(video.currentTime)
+      setPlayheadTime(video.currentTime)
     }
 
     const onPlay = () => { setIsPlaying(true); setActiveAnnotation(null) }
@@ -195,6 +201,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     video.addEventListener('webkitendfullscreen', onLeaveNativeFullscreen)
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
+    video.addEventListener('seeked', onSeeked)
     video.addEventListener('play', onPlay)
     video.addEventListener('pause', onPause)
     video.addEventListener('waiting', onWaiting)
@@ -215,7 +222,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
         capLevelOnFPSDrop: true,
         fpsDroppedMonitoringPeriod: 5000,
         fpsDroppedMonitoringThreshold: 0.2,
-        abrEwmaDefaultEstimateMax: 25_000_000,
+        abrEwmaDefaultEstimateMax: 10_000_000,
         abrEwmaFastVoD: 2,
         abrEwmaSlowVoD: 5,
         abrBandWidthFactor: 0.9,
@@ -294,6 +301,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       video.removeEventListener('webkitendfullscreen', onLeaveNativeFullscreen)
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
+      video.removeEventListener('seeked', onSeeked)
       video.removeEventListener('play', onPlay)
       video.removeEventListener('pause', onPause)
       video.removeEventListener('waiting', onWaiting)

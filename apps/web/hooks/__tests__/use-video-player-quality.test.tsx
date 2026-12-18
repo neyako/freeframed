@@ -81,7 +81,7 @@ describe('quality selection', () => {
     const first = render(<Harness />)
     expect(hls.instances[0].config.capLevelToPlayerSize).toBe(true)
     expect(hls.instances[0].config.capLevelOnFPSDrop).toBe(true)
-    expect(hls.instances[0].config.abrEwmaDefaultEstimateMax).toBe(25_000_000)
+    expect(hls.instances[0].config.abrEwmaDefaultEstimateMax).toBe(10_000_000)
 
     act(() => hls.instances[0].emit(hls.Events.MANIFEST_PARSED, { levels }))
     act(() => player.setQuality(2))
