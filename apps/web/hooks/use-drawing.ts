@@ -73,11 +73,23 @@ function saveHistory() {
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
+let cachedFabric: typeof import('fabric') | null = null
+
+async function loadFabric(): Promise<typeof import('fabric')> {
+  if (!cachedFabric) {
+    cachedFabric = await import('fabric')
+  }
+  return cachedFabric
+}
+
 export function useDrawing(): UseDrawingReturn {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [canvasVersion, setCanvasVersion] = useState(0)
 
-  const { drawingTool, drawingColor, brushSize, isDrawingMode } = useReviewStore()
+  const drawingTool = useReviewStore((s) => s.drawingTool)
+  const drawingColor = useReviewStore((s) => s.drawingColor)
+  const brushSize = useReviewStore((s) => s.brushSize)
+  const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
 
   // Listen for canvas (re-)initialization notifications (including late-mounted or replaced canvases)
   useEffect(() => {
@@ -102,7 +114,7 @@ export function useDrawing(): UseDrawingReturn {
     const parentH = parent?.clientHeight ?? 0
 
     const init = async () => {
-      const mod = await import('fabric')
+      const mod = await loadFabric()
       if (disposed) return
 
       // Dispose any existing canvas (might be on a stale/detached element)
@@ -168,7 +180,7 @@ export function useDrawing(): UseDrawingReturn {
     }
 
     const applyTool = async () => {
-      const mod = await import('fabric')
+      const mod = await loadFabric()
 
       // Deselect any active object
       canvas.discardActiveObject()
@@ -207,7 +219,7 @@ export function useDrawing(): UseDrawingReturn {
     let drawing = false
 
     const handleMouseDown = async (opt: import('fabric').TPointerEventInfo) => {
-      const mod = await import('fabric')
+      const mod = cachedFabric ?? (await loadFabric())
       const pointer = canvas.getScenePoint(opt.e as MouseEvent)
       startX = pointer.x
       startY = pointer.y
@@ -247,9 +259,9 @@ export function useDrawing(): UseDrawingReturn {
       }
     }
 
-    const handleMouseMove = async (opt: import('fabric').TPointerEventInfo) => {
-      if (!drawing || !activeShape) return
-      const mod = await import('fabric')
+    const handleMouseMove = (opt: import('fabric').TPointerEventInfo) => {
+      if (!drawing || !activeShape || !cachedFabric) return
+      const mod = cachedFabric
       const pointer = canvas.getScenePoint(opt.e as MouseEvent)
 
       if (drawingTool === 'rectangle' && activeShape instanceof mod.Rect) {
@@ -259,18 +271,20 @@ export function useDrawing(): UseDrawingReturn {
           width: Math.abs(pointer.x - startX),
           height: Math.abs(pointer.y - startY),
         })
-        canvas.renderAll()
+        if (typeof canvas.requestRenderAll === 'function') canvas.requestRenderAll()
+        else canvas.renderAll()
       }
 
       if ((drawingTool === 'arrow' || drawingTool === 'line') && activeShape instanceof mod.Line) {
         activeShape.set({ x2: pointer.x, y2: pointer.y })
-        canvas.renderAll()
+        if (typeof canvas.requestRenderAll === 'function') canvas.requestRenderAll()
+        else canvas.renderAll()
       }
     }
 
     const handleMouseUp = async () => {
       if (drawing && activeShape) {
-        const mod = await import('fabric')
+        const mod = cachedFabric ?? (await loadFabric())
         if (drawingTool === 'rectangle' && activeShape instanceof mod.Rect) {
           if ((activeShape.width ?? 0) === 0 && (activeShape.height ?? 0) === 0) {
             withoutHistory(() => canvas.remove(activeShape!))

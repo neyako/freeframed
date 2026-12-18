@@ -78,6 +78,7 @@ export interface AssetVersion {
 export interface AssetResponse extends Asset {
   latest_version: AssetVersion | null;
   thumbnail_url: string | null;
+  stream_url?: string | null;
   /** Runtime goal (e.g. 180 for Shorts), compared to the after-cut runtime */
   target_duration_seconds?: number | null;
   /** Unresolved top-level notes on the latest version (list endpoints) */

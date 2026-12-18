@@ -76,12 +76,25 @@ vi.mock('@/components/review/version-switcher', () => ({
 }))
 vi.mock('@/components/review/share-dialog', () => ({ ShareDialog: () => <button>Share asset</button> }))
 vi.mock('@/stores/review-store', () => ({
-  useReviewStore: () => ({
-    currentVersion: { id: 'version-1', processing_status: 'ready' }, isDrawingMode: false,
-    focusedCommentId: null, seekTo: vi.fn(), setFocusedCommentId: vi.fn(), setActiveAnnotation: vi.fn(),
-  }),
+  useReviewStore: (selector?: (s: Record<string, unknown>) => unknown) => {
+    const s = {
+      currentVersion: { id: 'version-1', processing_status: 'ready' },
+      isDrawingMode: false,
+      focusedCommentId: null,
+      seekTo: vi.fn(),
+      setCurrentVersion: vi.fn(),
+      setFocusedCommentId: vi.fn(),
+      setActiveAnnotation: vi.fn(),
+    }
+    return selector ? selector(s) : s
+  },
 }))
-vi.mock('@/stores/auth-store', () => ({ useAuthStore: () => ({ user: { id: 'editor-1' } }) }))
+vi.mock('@/stores/auth-store', () => ({
+  useAuthStore: (selector?: (s: { user: { id: string } }) => unknown) => {
+    const s = { user: { id: 'editor-1' } }
+    return selector ? selector(s) : s
+  },
+}))
 vi.mock('@/stores/upload-store', () => ({ useUploadStore: () => vi.fn() }))
 vi.mock('@/stores/breadcrumb-store', () => ({
   useBreadcrumbStore: (selector: (state: { readonly setLabel: () => void; readonly setExtraCrumbs: () => void }) => unknown) =>

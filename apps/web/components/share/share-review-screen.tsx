@@ -52,7 +52,9 @@ function ShareReviewInner({
   token, shareSession, assetName, viewerName, senderName, permission, allowDownload, watermark, onBack,
 }: ShareReviewScreenProps) {
   const { asset, versions, isLoading, comments, refetchComments, addComment } = useReview()
-  const { currentVersion, isDrawingMode, focusedCommentId } = useReviewStore()
+  const currentVersion = useReviewStore((s) => s.currentVersion)
+  const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
+  const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
   const autoOpenedRef = React.useRef(false)
   // Guests see the same after-cut runtime as the owner (read-only: no target picker)
@@ -73,9 +75,16 @@ function ShareReviewInner({
 
   const assetId = asset?.id
   const assetType = asset?.asset_type
+  const initialStreamUrl = asset?.stream_url ?? null
+  const initialPosterUrl = asset?.thumbnail_url ?? null
+  const initialVersionId = asset?.latest_version?.id ?? null
   const [streamInfo, setStreamInfo] = React.useState<{ url: string; poster: string | null } | null>(null)
   React.useEffect(() => {
     if (!assetId || assetType !== 'video' || !versionReady) return
+    if (initialStreamUrl && (!currentVersion?.id || !initialVersionId || currentVersion.id === initialVersionId)) {
+      setStreamInfo({ url: resolveStreamUrl(initialStreamUrl), poster: initialPosterUrl })
+      return
+    }
     let cancelled = false
     setStreamInfo(null)
     fetchShareStreamInfo(token, assetId, {
@@ -91,7 +100,7 @@ function ShareReviewInner({
         if (!cancelled) setStreamInfo(null)
       })
     return () => { cancelled = true }
-  }, [token, assetId, assetType, currentVersion?.id, shareSession, versionReady])
+  }, [token, assetId, assetType, currentVersion?.id, initialStreamUrl, initialPosterUrl, initialVersionId, shareSession, versionReady])
 
   // Guest identity flow for non-authenticated users
   const [guestIdentity, setGuestIdentity] = React.useState<{ name: string; email: string } | null>(null)

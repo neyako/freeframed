@@ -136,8 +136,9 @@ export function ReviewProvider({
   const [error, setError] = useState<string | null>(null);
   const pauseHandlerRef = useRef<(() => void) | null>(null);
 
-  const { currentVersion, setCurrentAsset, setCurrentVersion } =
-    useReviewStore();
+  const currentVersion = useReviewStore((s) => s.currentVersion);
+  const setCurrentAsset = useReviewStore((s) => s.setCurrentAsset);
+  const setCurrentVersion = useReviewStore((s) => s.setCurrentVersion);
 
   // Track whether component is still mounted to avoid state updates after unmount
   const mountedRef = useRef(true);
@@ -166,24 +167,24 @@ export function ReviewProvider({
       let data: AssetResponse;
 
       if (shareToken) {
-        // Share mode: fetch stream info to build a pseudo asset
         const API_URL =
           process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-        const streamRes = await fetch(
-          `${API_URL}/share/${shareToken}/stream/${assetId}?_=1${shareSessionParam}`,
-          { credentials: "include" },
-        );
+        const [streamRes, versionsRes] = await Promise.all([
+          fetch(
+            `${API_URL}/share/${shareToken}/stream/${assetId}?_=1${shareSessionParam}`,
+            { credentials: "include" },
+          ),
+          fetch(
+            `${API_URL}/share/${shareToken}/versions/${assetId}${shareSessionQuery}`,
+            { credentials: "include" },
+          ),
+        ]);
         const streamData = streamRes.ok ? await streamRes.json() : null;
         let shareVersions: AssetVersion[] = [];
-        const versionsRes = await fetch(
-          `${API_URL}/share/${shareToken}/versions/${assetId}${shareSessionQuery}`,
-          { credentials: "include" },
-        );
         if (versionsRes.ok) {
           const versionsData: unknown = await versionsRes.json();
           shareVersions = parseAssetVersions(versionsData);
         }
-        // Build pseudo asset from available data
         data = {
           id: assetId,
           name: streamData?.name || "Asset",
@@ -212,6 +213,10 @@ export function ReviewProvider({
             : null,
         } as AssetResponse;
         if (!mountedRef.current) return;
+        loadedAssetIdRef.current = assetId;
+        setError(null);
+        setAsset(data);
+        setCurrentAsset(data);
         setVersions(shareVersions);
 
         const refreshedCurrentVersion = getRefreshedCurrentVersion(
@@ -230,22 +235,16 @@ export function ReviewProvider({
           }
         }
       } else {
-        // Normal mode: authenticated API
-        data = await api.get<AssetResponse>(`/assets/${assetId}`);
-      }
-
-      if (!mountedRef.current) return;
-      loadedAssetIdRef.current = assetId;
-      setError(null);
-      setAsset(data);
-      setCurrentAsset(data);
-
-      if (!shareToken) {
-        // Fetch all versions for the version switcher (not available in share mode)
-        const allVersions = await api.get<AssetVersion[]>(
-          `/assets/${assetId}/versions`,
-        );
+        const [assetData, allVersions] = await Promise.all([
+          api.get<AssetResponse>(`/assets/${assetId}`),
+          api.get<AssetVersion[]>(`/assets/${assetId}/versions`),
+        ]);
+        data = assetData;
         if (!mountedRef.current) return;
+        loadedAssetIdRef.current = assetId;
+        setError(null);
+        setAsset(data);
+        setCurrentAsset(data);
         setVersions(allVersions ?? []);
 
         const refreshedCurrentVersion = getRefreshedCurrentVersion(
@@ -349,21 +348,31 @@ export function ReviewProvider({
     void fetchComments();
   }, [fetchComments]);
 
+  const pollProcessing =
+    versions.some(
+      (version) => version.asset_id === assetId && shouldPollVersion(version),
+    ) ||
+    (currentVersion?.asset_id === assetId && shouldPollVersion(currentVersion));
+
   useEffect(() => {
-    const pollProcessing =
-      versions.some(
-        (version) => version.asset_id === assetId && shouldPollVersion(version),
-      ) ||
-      (currentVersion?.asset_id === assetId && shouldPollVersion(currentVersion));
     if (!pollProcessing) return;
 
-    // Transcodes finish server-side, so refresh until processing settles.
-    const intervalId = window.setInterval(() => {
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void fetchAsset();
-    }, 5000);
+    };
 
-    return () => window.clearInterval(intervalId);
-  }, [assetId, currentVersion, fetchAsset, versions]);
+    const intervalId = window.setInterval(tick, 5000);
+    const onVisibility = () => {
+      if (!document.hidden) void fetchAsset();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [pollProcessing, fetchAsset]);
 
   const addComment = useCallback(
     async (payload: CreateCommentPayload): Promise<CommentWithReplies> => {

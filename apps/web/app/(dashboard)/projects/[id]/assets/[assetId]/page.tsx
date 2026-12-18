@@ -65,8 +65,14 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const toast = useToast()
   const searchParams = useSearchParams()
   const { asset, versions, isLoading, error: reviewError, refetchVersions } = useReview()
-  const { currentVersion, isDrawingMode, focusedCommentId, seekTo, setCurrentVersion, setFocusedCommentId, setActiveAnnotation } = useReviewStore()
-  const { user } = useAuthStore()
+  const currentVersion = useReviewStore((s) => s.currentVersion)
+  const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
+  const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
+  const seekTo = useReviewStore((s) => s.seekTo)
+  const setCurrentVersion = useReviewStore((s) => s.setCurrentVersion)
+  const setFocusedCommentId = useReviewStore((s) => s.setFocusedCommentId)
+  const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation)
+  const user = useAuthStore((s) => s.user)
   const startVersionUpload = useUploadStore((s) => s.startVersionUpload)
   const versionFileInputRef = useRef<HTMLInputElement>(null)
   usePageTitle(asset?.name ?? null)
@@ -109,12 +115,24 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const deepLinkApplied = useRef(false)
   const autoOpenedRef = useRef(false)
 
-  // Fetch folder tree to show the project / folder path in the viewer top bar
   const { data: folderTree } = useSWR<FolderTreeNode[]>(
-    asset && project && !reviewError && !projectDenied
+    project && !reviewError && !projectDenied
       ? `/projects/${projectId}/folder-tree`
       : null,
     () => api.get<FolderTreeNode[]>(`/projects/${projectId}/folder-tree`),
+  )
+
+  const breadcrumbTrail = useMemo(
+    () =>
+      [
+        project?.name,
+        ...(asset?.folder_id && folderTree
+          ? (findPath(folderTree, asset.folder_id) ?? []).map((f) => f.name)
+          : []),
+      ]
+        .filter(Boolean)
+        .join(' / '),
+    [project?.name, asset?.folder_id, folderTree],
   )
 
   // Previous/next walks the asset's own folder in the order the project view
@@ -382,7 +400,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           <div className="hidden truncate text-[13px] font-medium leading-tight text-text-primary sm:block">{asset.name}</div>
           <VersionNameMenu name={asset.name} versions={versions} className="sm:hidden" />
           <div className="truncate text-[11.5px] leading-tight text-text-tertiary">
-            {[project.name, ...(asset.folder_id && folderTree ? (findPath(folderTree, asset.folder_id) ?? []).map((f) => f.name) : [])].join(' / ')}
+            {breadcrumbTrail}
           </div>
         </div>
         <VersionSwitcher versions={versions} className="ml-1 hidden shrink-0 sm:flex" />

@@ -146,8 +146,9 @@ export function VideoPlayer({
   const [loop, setLoop] = useState(false);
   const [editView, setEditView] = useState(false);
 
-  const { isDrawingMode, timeFormat, setTimeFormat, setPlayheadTime } =
-    useReviewStore();
+  const isDrawingMode = useReviewStore((s) => s.isDrawingMode);
+  const timeFormat = useReviewStore((s) => s.timeFormat);
+  const setTimeFormat = useReviewStore((s) => s.setTimeFormat);
   const versionId = useReviewStore((s) => s.currentVersion?.id);
   const { registerPauseHandler } = useReview();
   const [timeFormatOpen, setTimeFormatOpen] = useState(false);
@@ -302,20 +303,9 @@ export function VideoPlayer({
     [seek, editCuts],
   );
 
-  // Register pause handler with review provider
   useEffect(() => {
     registerPauseHandler(pause);
   }, [registerPauseHandler, pause]);
-
-  // Sync video currentTime to review store so comment input shows same timecode
-  const lastSyncRef = useRef(0);
-  useEffect(() => {
-    const now = Date.now();
-    if (now - lastSyncRef.current > 100) {
-      setPlayheadTime(currentTime);
-      lastSyncRef.current = now;
-    }
-  }, [currentTime, setPlayheadTime]);
 
   const handleSpeedCycle = useCallback(() => {
     const idx = SPEED_OPTIONS.indexOf(
@@ -325,7 +315,6 @@ export function VideoPlayer({
     setPlaybackRate(next);
   }, [playbackRate, setPlaybackRate]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const stepFrame = (direction: 1 | -1) => {
       const video = videoRef.current;
@@ -334,7 +323,6 @@ export function VideoPlayer({
       const fps =
         useReviewStore.getState().currentVersion?.files?.find((f) => f.fps)
           ?.fps ?? 24;
-      // Read time off the element — the state value lags behind timeupdate
       seekBy(direction / fps, video.currentTime);
     };
 
@@ -347,6 +335,8 @@ export function VideoPlayer({
         return;
       }
 
+      const nowTime = videoRef.current?.currentTime ?? 0;
+
       switch (e.code) {
         case "Space":
           e.preventDefault();
@@ -354,14 +344,14 @@ export function VideoPlayer({
           break;
         case "ArrowLeft":
           e.preventDefault();
-          seekBy(-5, currentTime);
+          seekBy(-5, nowTime);
           break;
         case "ArrowRight":
           e.preventDefault();
-          seekBy(5, currentTime);
+          seekBy(5, nowTime);
           break;
         case "KeyJ":
-          seekBy(-10, currentTime);
+          seekBy(-10, nowTime);
           break;
         case "KeyK":
           togglePlay();
@@ -375,19 +365,18 @@ export function VideoPlayer({
         case "Period":
           stepFrame(1);
           break;
-        // Element time, not the lagging state, so in/out land on the frame you see
         case "KeyI":
-          useReviewStore.getState().setRangeStart(videoRef.current?.currentTime ?? currentTime);
+          useReviewStore.getState().setRangeStart(nowTime);
           break;
         case "KeyO":
-          useReviewStore.getState().setRangeEnd(videoRef.current?.currentTime ?? currentTime);
+          useReviewStore.getState().setRangeEnd(nowTime);
           break;
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay, seekBy, currentTime, isDrawingMode, handleSpeedCycle, pause, videoRef]);
+  }, [togglePlay, seekBy, isDrawingMode, handleSpeedCycle, pause, videoRef]);
 
   const handleContainerClick = useCallback(() => {
     if (holdSuppressClickRef.current) {

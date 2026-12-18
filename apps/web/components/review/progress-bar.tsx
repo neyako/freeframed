@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Hls from 'hls.js'
 import { cn } from '@/lib/utils'
@@ -34,19 +34,23 @@ function useFramePreview(streamUrl: string | null | undefined) {
   const previewHlsRef = useRef<Hls | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const seekingRef = useRef(false)
-  // Hover time that arrived mid-seek; sought next so the frame matches where the cursor stopped
   const pendingTimeRef = useRef<number | null>(null)
   const readyRef = useRef(false)
+  const [previewEnabled, setPreviewEnabled] = useState(false)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
 
-  // Initialize hidden preview video + HLS
   useEffect(() => {
-    if (!streamUrl) return
+    setPreviewEnabled(false)
+    setPreviewImage(null)
+  }, [streamUrl])
+
+  useEffect(() => {
+    if (!streamUrl || !previewEnabled) return
 
     const video = document.createElement('video')
     video.muted = true
     video.playsInline = true
-    video.preload = 'auto'
+    video.preload = 'metadata'
     video.crossOrigin = 'anonymous'
     video.style.display = 'none'
     document.body.appendChild(video)
@@ -68,41 +72,56 @@ function useFramePreview(streamUrl: string | null | undefined) {
       video.currentTime = next
     }
 
-    video.addEventListener('loadeddata', onReady)
-
-    video.addEventListener('seeked', () => {
-      // Capture frame
+    const onSeeked = () => {
       try {
         const ctx = canvas.getContext('2d')
         if (ctx && video.videoWidth > 0) {
           const aspectRatio = video.videoWidth / video.videoHeight
           const w = 160
           const h = Math.round(w / aspectRatio)
-          canvas.width = w
-          canvas.height = h
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w
+            canvas.height = h
+          }
           ctx.drawImage(video, 0, 0, w, h)
-          setPreviewImage(canvas.toDataURL('image/jpeg', 0.7))
+          setPreviewImage(canvas.toDataURL('image/jpeg', 0.65))
         }
-      } catch {
-        // CORS — silently fail
-      }
+      } catch {}
       const next = pendingTimeRef.current
       pendingTimeRef.current = null
       if (next === null) seekingRef.current = false
       else video.currentTime = next
-    })
+    }
+
+    video.addEventListener('loadeddata', onReady)
+    video.addEventListener('seeked', onSeeked)
 
     if (isHls && canUseHlsJs()) {
       const hls = new Hls({
-        enableWorker: false,
+        enableWorker: true,
         preferManagedMediaSource: false,
+        startLevel: 0,
         maxBufferLength: 1,
         maxMaxBufferLength: 2,
-        maxBufferSize: 0.5 * 1024 * 1024, // 500KB — minimal buffering
+        backBufferLength: 0,
+        maxBufferSize: 0.5 * 1024 * 1024,
       })
+      hls.autoLevelCapping = 0
       previewHlsRef.current = hls
       hls.loadSource(streamUrl)
       hls.attachMedia(video)
+      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+        if (data.levels.length > 1) {
+          let lowestIndex = 0
+          for (let i = 1; i < data.levels.length; i++) {
+            if ((data.levels[i].bitrate || 0) < (data.levels[lowestIndex].bitrate || 0)) {
+              lowestIndex = i
+            }
+          }
+          hls.currentLevel = lowestIndex
+          hls.autoLevelCapping = lowestIndex
+        }
+      })
     } else {
       video.src = streamUrl
     }
@@ -116,25 +135,31 @@ function useFramePreview(streamUrl: string | null | undefined) {
         previewHlsRef.current = null
       }
       video.removeEventListener('loadeddata', onReady)
+      video.removeEventListener('seeked', onSeeked)
       video.src = ''
       video.remove()
       previewVideoRef.current = null
       canvasRef.current = null
       setPreviewImage(null)
     }
-  }, [streamUrl])
+  }, [streamUrl, previewEnabled])
 
   const seekPreview = useCallback((time: number) => {
+    if (!streamUrl) return
+    if (!previewEnabled) {
+      pendingTimeRef.current = Math.max(0, time)
+      setPreviewEnabled(true)
+      return
+    }
     const video = previewVideoRef.current
     if (!video) return
-    // One seek in flight (or none yet possible); the latest hover waits and replaces any older one
     if (!readyRef.current || seekingRef.current) {
       pendingTimeRef.current = Math.max(0, time)
       return
     }
     seekingRef.current = true
     video.currentTime = Math.max(0, time)
-  }, [])
+  }, [streamUrl, previewEnabled])
 
   const clearPreview = useCallback(() => {
     pendingTimeRef.current = null
@@ -171,7 +196,7 @@ interface CommentMarkerProps {
   onSeek: (time: number) => void
 }
 
-function CommentMarker({
+const CommentMarker = React.memo(function CommentMarker({
   comment,
   leftPercent,
   authorName,
@@ -294,7 +319,7 @@ function CommentMarker({
       )}
     </div>
   )
-}
+})
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -322,11 +347,9 @@ export function ProgressBar({
   const rangeStart = useReviewStore((s) => s.rangeStart)
   const rangeEnd = useReviewStore((s) => s.rangeEnd)
 
-  // Cuts added after first render grow in; ones already there on load don't.
-  // Kept for the animation's length: the bar re-renders on every playhead tick.
   const seenCutIds = useRef<Set<string> | null>(null)
   const growingCutIds = useRef<Set<string>>(new Set())
-  const cutIds = comments.filter((c) => c.is_cut).map((c) => c.id)
+  const cutIds = useMemo(() => comments.filter((c) => c.is_cut).map((c) => c.id), [comments])
   if (seenCutIds.current) {
     for (const id of cutIds) {
       if (seenCutIds.current.has(id)) continue
@@ -338,7 +361,6 @@ export function ProgressBar({
 
   const { previewImage, seekPreview, clearPreview } = useFramePreview(streamUrl)
 
-  // Bar time is source time, or after-cut time in the edit view
   const barDuration = cuts ? afterCutSeconds(duration, cuts) : duration
   const toBar = (time: number) => (cuts ? toEditTime(time, cuts) : time)
   const fromBar = useCallback((time: number) => (cuts ? toSourceTime(time, cuts) : time), [cuts])
@@ -346,25 +368,27 @@ export function ProgressBar({
     barDuration ? Math.max(0, Math.min(100, (barTime / barDuration) * 100)) : 0
   const timeToPercent = (time: number) => barPercent(toBar(time))
 
-  const getBarTime = useCallback(
-    (clientX: number): number => {
-      const track = trackRef.current
-      if (!track || !barDuration) return 0
-      const rect = track.getBoundingClientRect()
+  const getBarTimeFromRect = useCallback(
+    (clientX: number, rect: DOMRect): number => {
+      if (!barDuration || !rect.width) return 0
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
       return ratio * barDuration
     },
     [barDuration],
   )
 
-  // Pointer events cover mouse, touch and pen alike. Capturing the pointer
-  // keeps a drag alive when the cursor leaves the thin track. Touch is
-  // already captured by the touched element; re-capturing it here would
-  // steal a marker tap's click.
+  const getBarTime = useCallback(
+    (clientX: number): number => {
+      const track = trackRef.current
+      if (!track) return 0
+      return getBarTimeFromRect(clientX, track.getBoundingClientRect())
+    },
+    [getBarTimeFromRect],
+  )
+
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0) return
-      // preventDefault also skips the mousedown that would have blurred the comment box
       e.preventDefault()
       releaseFocus()
       if (e.pointerType !== 'touch') e.currentTarget.setPointerCapture(e.pointerId)
@@ -376,21 +400,21 @@ export function ProgressBar({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      const barTime = getBarTime(e.clientX)
+      const track = trackRef.current
+      if (!track) return
+      const rect = track.getBoundingClientRect()
+      const barTime = getBarTimeFromRect(e.clientX, rect)
       const time = fromBar(barTime)
       setHoverTime(barTime)
-      const track = trackRef.current
-      if (track) {
-        const rect = track.getBoundingClientRect()
-        // Pin the fixed-width preview inside the bar so it never shrinks or clips at the ends
-        setHoverX(Math.max(PREVIEW_HALF_WIDTH, Math.min(rect.width - PREVIEW_HALF_WIDTH, e.clientX - rect.left)))
-      }
+      setHoverX(Math.max(PREVIEW_HALF_WIDTH, Math.min(rect.width - PREVIEW_HALF_WIDTH, e.clientX - rect.left)))
       if (isDragging) {
         onSeek(time)
       }
-      seekPreview(time)
+      if (e.pointerType === 'mouse') {
+        seekPreview(time)
+      }
     },
-    [isDragging, getBarTime, fromBar, onSeek, seekPreview],
+    [isDragging, getBarTimeFromRect, fromBar, onSeek, seekPreview],
   )
 
   const endDrag = useCallback(() => {
@@ -415,12 +439,13 @@ export function ProgressBar({
     }
   }, [isDragging, clearPreview])
 
-  // Every timecoded comment gets an avatar marker; range comments also get a span
-  const pointMarkers = comments.filter(
-    (c) => c.timecode_start !== null && !c.resolved,
+  const pointMarkers = useMemo(
+    () => comments.filter((c) => c.timecode_start !== null && !c.resolved),
+    [comments],
   )
-  const rangeMarkers = comments.filter(
-    (c) => c.timecode_start !== null && c.timecode_end !== null && !c.resolved,
+  const rangeMarkers = useMemo(
+    () => comments.filter((c) => c.timecode_start !== null && c.timecode_end !== null && !c.resolved),
+    [comments],
   )
 
   const playPercent = timeToPercent(currentTime)

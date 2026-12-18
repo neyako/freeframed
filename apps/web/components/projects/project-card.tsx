@@ -31,7 +31,14 @@ function FrameStrip({ projectId }: { projectId: string }) {
     <div className="flex h-full w-full gap-px">
       {frames.map((a) => (
         // eslint-disable-next-line @next/next/no-img-element
-        <img key={a.id} src={a.thumbnail_url!} alt="" className="h-full min-w-0 flex-1 object-cover" />
+        <img
+          key={a.id}
+          src={a.thumbnail_url!}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="h-full min-w-0 flex-1 object-cover"
+        />
       ))}
     </div>
   )
@@ -86,6 +93,8 @@ export function ProjectCard({
               <img
                 src={project.poster_url}
                 alt={project.name}
+                loading="lazy"
+                decoding="async"
                 className="h-full w-full object-cover"
               />
             ) : assetCount > 0 ? (

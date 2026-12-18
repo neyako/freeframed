@@ -117,7 +117,9 @@ interface ImageViewerProps {
 }
 
 export function ImageViewer({ asset, version, className, annotationCanvas }: ImageViewerProps) {
-  const { isDrawingMode, setFocusedCommentId, setActiveAnnotation } = useReviewStore()
+  const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
+  const setFocusedCommentId = useReviewStore((s) => s.setFocusedCommentId)
+  const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation)
 
   const handleImageClick = () => {
     if (!isDrawingMode) {
@@ -133,29 +135,36 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
 
   const containerRef = React.useRef<HTMLDivElement>(null)
 
-  // Access share context for share-mode stream fetching
   let shareToken: string | undefined
   let shareSession: string | null | undefined
+  let initialShareStreamUrl: string | undefined
+  let initialShareVersionId: string | undefined
   try {
     const review = useReview()
     shareToken = review.shareToken
     shareSession = review.shareSession
-  } catch {
-    // Not inside ReviewProvider — normal mode
-  }
+    initialShareStreamUrl = review.asset?.stream_url ?? undefined
+    initialShareVersionId = review.asset?.latest_version?.id ?? undefined
+  } catch {}
 
-  // Fetch stream URL
+  const versionId = version?.id
+
   React.useEffect(() => {
-    if (!version) return
+    if (!versionId) return
 
-    // In share mode, fetch via share endpoint
     if (shareToken) {
+      if (initialShareStreamUrl && (!initialShareVersionId || initialShareVersionId === versionId)) {
+        setImageUrl(initialShareStreamUrl)
+        setIsLoading(false)
+        setError(null)
+        return
+      }
       let cancelled = false
       setIsLoading(true)
       setError(null)
       const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
       const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
-      fetch(`${API_URL}/share/${shareToken}/stream/${asset.id}?version_id=${version.id}${sp}`, {
+      fetch(`${API_URL}/share/${shareToken}/stream/${asset.id}?version_id=${versionId}${sp}`, {
         credentials: 'include',
       })
         .then(res => res.ok ? res.json() : Promise.reject(new Error('Failed to load image')))
@@ -172,7 +181,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
       setError(null)
 
       try {
-        const data = await api.get<StreamResponse>(`/assets/${asset.id}/stream?version_id=${version.id}`)
+        const data = await api.get<StreamResponse>(`/assets/${asset.id}/stream?version_id=${versionId}`)
         if (!cancelled) setImageUrl(data.url)
       } catch (err) {
         if (!cancelled) {
@@ -187,7 +196,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
     return () => {
       cancelled = true
     }
-  }, [asset.id, shareToken, version?.id])
+  }, [asset.id, shareToken, shareSession, versionId, initialShareStreamUrl, initialShareVersionId])
 
   if (isLoading) {
     return <ImageSkeleton />

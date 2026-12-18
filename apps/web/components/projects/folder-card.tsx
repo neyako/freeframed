@@ -40,6 +40,8 @@ function ThumbCell({ asset, className }: { asset: AssetResponse; className?: str
       <img
         src={asset.thumbnail_url}
         alt={asset.name}
+        loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         className="h-full w-full object-cover"
       />
@@ -50,7 +52,7 @@ function ThumbCell({ asset, className }: { asset: AssetResponse; className?: str
 /** Up to three real frames from the folder, as a small strip on the row */
 function FolderThumbnails({ projectId, folderId, itemCount }: { projectId: string; folderId: string; itemCount: number }) {
   const { data: assets } = useSWR<AssetResponse[]>(
-    itemCount > 0 ? `/projects/${projectId}/assets?folder_id=${folderId}` : null,
+    itemCount > 0 ? `/projects/${projectId}/assets?folder_id=${folderId}&limit=3` : null,
     (key: string) => api.get<AssetResponse[]>(key),
     { revalidateOnFocus: false },
   )

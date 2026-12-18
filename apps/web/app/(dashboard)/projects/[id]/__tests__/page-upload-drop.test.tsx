@@ -75,10 +75,14 @@ vi.mock('@/lib/api', () => ({
 }))
 
 vi.mock('@/stores/upload-store', () => ({
-  useUploadStore: () => ({
-    files: [],
-    startUpload: mocks.startUpload,
-  }),
+  useUploadStore: (selector?: (state: { files: unknown[]; startUpload: typeof mocks.startUpload; startVersionUpload: ReturnType<typeof vi.fn> }) => unknown) => {
+    const state = {
+      files: [],
+      startUpload: mocks.startUpload,
+      startVersionUpload: vi.fn(),
+    }
+    return selector ? selector(state) : state
+  },
 }))
 
 vi.mock('@/stores/view-store', () => ({

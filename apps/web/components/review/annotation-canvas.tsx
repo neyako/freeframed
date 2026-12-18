@@ -17,7 +17,8 @@ interface AnnotationCanvasProps {
  */
 export function AnnotationCanvas({ onSave, className }: AnnotationCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const { isDrawingMode, setPendingAnnotation } = useReviewStore()
+  const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
+  const setPendingAnnotation = useReviewStore((s) => s.setPendingAnnotation)
   const { canvasRef, resize } = useDrawing()
   const onSaveRef = useRef(onSave)
   onSaveRef.current = onSave

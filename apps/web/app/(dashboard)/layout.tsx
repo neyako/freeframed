@@ -1,14 +1,18 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
-import { useUploadStore } from "@/stores/upload-store";
 import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
-import { CommandPalette } from "@/components/layout/command-palette";
 import { UploadsPanel } from "@/components/layout/uploads-panel";
 import { UploadSSEBridge } from "@/components/layout/upload-sse-bridge";
+
+const CommandPalette = dynamic(
+  () => import("@/components/layout/command-palette").then((m) => m.CommandPalette),
+  { ssr: false },
+);
 
 export default function DashboardLayout({
   children,
@@ -17,16 +21,13 @@ export default function DashboardLayout({
 }) {
   const pathname = usePathname();
   const [commandOpen, setCommandOpen] = React.useState(false);
-  const { fetchUser } = useAuthStore();
-  const { fetchHistory } = useUploadStore();
+  const fetchUser = useAuthStore((s) => s.fetchUser);
 
-  // Hide header on asset viewer pages — the viewer has its own top bar
   const isAssetViewer = /\/projects\/[^/]+\/assets\/[^/]+/.test(pathname);
 
   React.useEffect(() => {
     fetchUser();
-    fetchHistory();
-  }, [fetchUser, fetchHistory]);
+  }, [fetchUser]);
 
   // Global keyboard shortcut for command palette
   React.useEffect(() => {

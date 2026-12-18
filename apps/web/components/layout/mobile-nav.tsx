@@ -14,7 +14,7 @@ interface MobileNavProps {
 export function MobileNav({ onSearchOpen }: MobileNavProps) {
   const pathname = usePathname()
   const router = useRouter()
-  const { togglePanel } = useUploadStore()
+  const togglePanel = useUploadStore((s) => s.togglePanel)
   const setHomeMode = useHomeModeStore((s) => s.setMode)
 
   // The active tab gets a short red bar on top: red marks "you are here"

@@ -40,7 +40,12 @@ vi.mock('swr', () => ({
 }))
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }))
-vi.mock('@/stores/upload-store', () => ({ useUploadStore: () => ({ files: [], startUpload: vi.fn() }) }))
+vi.mock('@/stores/upload-store', () => ({
+  useUploadStore: (selector?: (state: { files: unknown[]; startUpload: ReturnType<typeof vi.fn>; startVersionUpload: ReturnType<typeof vi.fn> }) => unknown) => {
+    const state = { files: [], startUpload: vi.fn(), startVersionUpload: vi.fn() }
+    return selector ? selector(state) : state
+  },
+}))
 vi.mock('@/stores/view-store', () => ({ useViewStore: () => ({ leftPanelOpen: false, toggleLeftPanel: vi.fn() }) }))
 vi.mock('@/components/shared/toast', () => ({ useToast: () => ({ error: vi.fn() }) }))
 vi.mock('@/stores/breadcrumb-store', () => ({
