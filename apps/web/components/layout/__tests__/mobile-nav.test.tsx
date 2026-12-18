@@ -14,9 +14,10 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('@/stores/upload-store', () => ({
-  useUploadStore: () => ({
-    togglePanel: mocks.togglePanel,
-  }),
+  useUploadStore: (selector?: (state: { togglePanel: typeof mocks.togglePanel }) => unknown) => {
+    const state = { togglePanel: mocks.togglePanel }
+    return selector ? selector(state) : state
+  },
 }))
 
 describe('MobileNav', () => {

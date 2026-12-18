@@ -160,6 +160,8 @@ export function AssetCard({
           <img
             src={thumbnailUrl}
             alt={asset.name}
+            loading="lazy"
+            decoding="async"
             onError={() => setImgError(true)}
             className="h-full w-full object-cover"
           />

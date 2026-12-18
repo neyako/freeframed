@@ -17,6 +17,7 @@ from .assets import start_version_upload
 from ..schemas.upload import (
     InitiateUploadRequest, InitiateUploadResponse,
     PresignPartRequest, PresignPartResponse,
+    PresignPartsRequest, PresignPartsResponse,
     CompleteUploadRequest, CompleteUploadResponse, AbortUploadRequest,
     ALLOWED_MIME_TYPES, upload_size_error, mime_to_asset_type,
 )
@@ -110,6 +111,29 @@ def initiate_upload(
     )
 
 
+_MAX_PRESIGN_BATCH = 200
+
+
+def _authorize_upload_presign(
+    db: Session,
+    s3_key: str,
+    upload_id: str,
+    current_user: User,
+) -> MediaFile:
+    media_file = db.query(MediaFile).filter(MediaFile.s3_key_raw == s3_key).first()
+    if not media_file:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    if media_file.upload_id != upload_id:
+        raise HTTPException(status_code=400, detail="Upload mismatch")
+    version = db.query(AssetVersion).filter(
+        AssetVersion.id == media_file.version_id,
+        AssetVersion.deleted_at.is_(None),
+    ).first()
+    if not version or version.created_by != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized for this upload")
+    return media_file
+
+
 @router.post("/presign-part", response_model=PresignPartResponse)
 def presign_part(
     body: PresignPartRequest,
@@ -119,21 +143,39 @@ def presign_part(
     if body.part_number < 1 or body.part_number > 10000:
         raise HTTPException(status_code=400, detail="Part number must be between 1 and 10000")
 
-    # Verify the s3_key belongs to an upload initiated by this user
-    media_file = db.query(MediaFile).filter(MediaFile.s3_key_raw == body.s3_key).first()
-    if not media_file:
-        raise HTTPException(status_code=404, detail="Upload not found")
-    if media_file.upload_id != body.upload_id:
-        raise HTTPException(status_code=400, detail="Upload mismatch")
-    version = db.query(AssetVersion).filter(
-        AssetVersion.id == media_file.version_id,
-        AssetVersion.deleted_at.is_(None),
-    ).first()
-    if not version or version.created_by != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized for this upload")
-
+    media_file = _authorize_upload_presign(db, body.s3_key, body.upload_id, current_user)
     url = presign_upload_part(media_file.s3_key_raw, media_file.upload_id, body.part_number)
     return PresignPartResponse(presigned_url=url, part_number=body.part_number)
+
+
+@router.post("/presign-parts", response_model=PresignPartsResponse)
+def presign_parts(
+    body: PresignPartsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not body.part_numbers or len(body.part_numbers) > _MAX_PRESIGN_BATCH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Must request between 1 and {_MAX_PRESIGN_BATCH} parts",
+        )
+    if any(n < 1 or n > 10000 for n in body.part_numbers):
+        raise HTTPException(status_code=400, detail="Part number must be between 1 and 10000")
+
+    media_file = _authorize_upload_presign(db, body.s3_key, body.upload_id, current_user)
+    return PresignPartsResponse(
+        parts=[
+            PresignPartResponse(
+                part_number=part_number,
+                presigned_url=presign_upload_part(
+                    media_file.s3_key_raw,
+                    media_file.upload_id,
+                    part_number,
+                ),
+            )
+            for part_number in body.part_numbers
+        ]
+    )
 
 
 @router.post("/complete", response_model=CompleteUploadResponse)

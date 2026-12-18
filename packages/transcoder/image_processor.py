@@ -30,22 +30,39 @@ def process_image(s3_client, bucket: str, input_s3_key: str, output_prefix: str)
         except (subprocess.SubprocessError, ValueError, OSError) as exc:
             log.warning("image dimension probe failed for %s: %s", input_s3_key, exc)
 
-        # Convert to WebP
         webp_path = os.path.join(work_dir, "processed.webp")
+        thumb_path = os.path.join(work_dir, "thumbnail.jpg")
         subprocess.run(
-            ["ffmpeg", "-y", "-i", tmp_input, "-c:v", "libwebp", "-quality", "85", webp_path],
-            check=True, capture_output=True, timeout=120,
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                tmp_input,
+                "-filter_complex",
+                "[0:v]split=2[full][thumb_in];"
+                "[thumb_in]scale='min(400,iw)':'min(400,ih)':force_original_aspect_ratio=decrease[thumb]",
+                "-map",
+                "[full]",
+                "-c:v",
+                "libwebp",
+                "-quality",
+                "85",
+                webp_path,
+                "-map",
+                "[thumb]",
+                "-q:v",
+                "4",
+                thumb_path,
+            ],
+            check=True,
+            capture_output=True,
+            timeout=120,
         )
+
         webp_key = f"{output_prefix}/processed.webp"
         s3_client.upload_file(webp_path, bucket, webp_key, ExtraArgs={"ContentType": "image/webp", "CacheControl": "max-age=86400"})
         result["webp_key"] = webp_key
 
-        # Thumbnail (max 400x400)
-        thumb_path = os.path.join(work_dir, "thumbnail.jpg")
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", tmp_input, "-vf", "scale='min(400,iw)':'min(400,ih)':force_original_aspect_ratio=decrease", thumb_path],
-            check=True, capture_output=True, timeout=120,
-        )
         thumb_key = f"{output_prefix}/thumbnail.jpg"
         s3_client.upload_file(thumb_path, bucket, thumb_key, ExtraArgs={"ContentType": "image/jpeg", "CacheControl": "max-age=86400"})
         result["thumbnail_key"] = thumb_key

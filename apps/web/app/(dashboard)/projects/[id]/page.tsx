@@ -97,7 +97,9 @@ export default function ProjectDetailPage() {
   const dragDepth = React.useRef(0);
   const uploadInputRef = React.useRef<HTMLInputElement>(null);
 
-  const { files: uploadFiles, startUpload, startVersionUpload } = useUploadStore();
+  const uploadFiles = useUploadStore((s) => s.files);
+  const startUpload = useUploadStore((s) => s.startUpload);
+  const startVersionUpload = useUploadStore((s) => s.startVersionUpload);
 
   const {
     tree,
@@ -115,7 +117,7 @@ export default function ProjectDetailPage() {
     () => api.get<Project>(`/projects/${projectId}`),
   );
   const projectReady = project !== undefined && projectError === undefined;
-  const { trash, mutateTrash } = useTrash(projectId, projectReady);
+  const { trash, mutateTrash } = useTrash(projectId, projectReady && showTrash);
 
   // Register project name for header breadcrumb + page title
   usePageTitle(project?.name ?? null);
@@ -163,13 +165,12 @@ export default function ProjectDetailPage() {
     isLoading: loadingAssets,
     mutate: mutateAssets,
   } = useSWR<AssetResponse[]>(
-    showTrash || !projectReady ? null : `/projects/${projectId}/assets?${folderParam}`,
+    showTrash || Boolean(projectError) ? null : `/projects/${projectId}/assets?${folderParam}`,
     (key: string) => api.get<AssetResponse[]>(key),
   );
 
-  // Subfolders for current view
   const { data: subfolders, mutate: mutateSubfolders } = useSWR<Folder[]>(
-    showTrash || !projectReady
+    showTrash || Boolean(projectError)
       ? null
       : `/projects/${projectId}/folders?parent_id=${currentFolderId ?? "root"}`,
     (key: string) => api.get<Folder[]>(key),

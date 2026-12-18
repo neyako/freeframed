@@ -1,18 +1,7 @@
-"""
-Setup guard middleware.
-
-Blocks all API requests (except /setup/*, /health, /docs, /redoc, /openapi.json)
-until initial setup is complete (a superadmin exists).
-
-Uses a cached flag so the database check only runs once — after setup completes,
-all subsequent requests pass through without any DB query.
-"""
-
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
+from fastapi.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-# Once setup is confirmed, skip the check for all future requests
 _setup_complete = False
 
 EXEMPT_PREFIXES = (
@@ -22,48 +11,57 @@ EXEMPT_PREFIXES = (
     "/redoc",
     "/openapi.json",
     "/workspace",
-    "/share/",     # Public share links should work regardless
+    "/share/",
 )
 
 
-class SetupGuardMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
+def _check_has_superadmin() -> bool:
+    from ..database import SessionLocal
+    from ..models.user import User
+
+    db = SessionLocal()
+    try:
+        return (
+            db.query(User)
+            .filter(User.is_superadmin == True, User.deleted_at.is_(None))
+            .first()
+            is not None
+        )
+    finally:
+        db.close()
+
+
+class SetupGuardMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         global _setup_complete
 
-        if _setup_complete:
-            return await call_next(request)
+        if _setup_complete or scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-        path = request.url.path
-
-        # Always allow exempt paths
+        path = scope.get("path", "")
         if any(path.startswith(prefix) for prefix in EXEMPT_PREFIXES):
-            return await call_next(request)
+            await self.app(scope, receive, send)
+            return
 
-        # Check if setup is done (query DB once, then cache)
         try:
-            from ..database import SessionLocal
-            from ..models.user import User
-
-            db = SessionLocal()
-            try:
-                has_admin = db.query(User).filter(
-                    User.is_superadmin == True,
-                    User.deleted_at.is_(None),
-                ).first() is not None
-            finally:
-                db.close()
-
+            has_admin = await run_in_threadpool(_check_has_superadmin)
             if has_admin:
                 _setup_complete = True
-                return await call_next(request)
+                await self.app(scope, receive, send)
+                return
         except Exception:
-            # If DB check fails, allow the request through (fail open)
-            return await call_next(request)
+            await self.app(scope, receive, send)
+            return
 
-        return JSONResponse(
+        response = JSONResponse(
             status_code=503,
             content={
                 "detail": "freeframed is not set up yet. Please complete initial setup.",
                 "needs_setup": True,
             },
         )
+        await response(scope, receive, send)

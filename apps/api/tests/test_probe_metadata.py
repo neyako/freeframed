@@ -78,6 +78,21 @@ def test_landscape_4k_ladder():
     plan = plan_renditions(QUALITIES, 3840, 2160)
     assert [scale for scale, _crf in plan.values()] == ["1920:1080", "1280:720", "640:360"]
 
+    plan_4k = plan_renditions(["2160p", *QUALITIES], 3840, 2160)
+    assert {q: scale for q, (scale, _crf) in plan_4k.items()} == {
+        "2160p": "3840:2160",
+        "1080p": "1920:1080",
+        "720p": "1280:720",
+        "360p": "640:360",
+    }
+
+    plan_1080_with_4k = plan_renditions(["2160p", *QUALITIES], 1920, 1080)
+    assert {q: scale for q, (scale, _crf) in plan_1080_with_4k.items()} == {
+        "1080p": "1920:1080",
+        "720p": "1280:720",
+        "360p": "640:360",
+    }
+
 
 def test_small_source_is_not_upscaled_and_duplicates_drop():
     plan = plan_renditions(QUALITIES, 854, 480)

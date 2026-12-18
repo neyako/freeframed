@@ -1,6 +1,6 @@
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { savedBandwidth, saveBandwidth } from '@/lib/hls-bandwidth'
+import { savedBandwidth, saveBandwidth, saveQualityPreference } from '@/lib/hls-bandwidth'
 import { useVideoPlayer, type UseVideoPlayerReturn } from '../use-video-player'
 
 const hls = vi.hoisted(() => {
@@ -77,7 +77,32 @@ describe('quality selection', () => {
     expect(player.currentQuality).toBe(2) // 1080p is what is playing
   })
 
+  it('enables YouTube-style viewport and FPS-drop adaptation in Auto, and remembers manual picks across clips', () => {
+    const first = render(<Harness />)
+    expect(hls.instances[0].config.capLevelToPlayerSize).toBe(true)
+    expect(hls.instances[0].config.capLevelOnFPSDrop).toBe(true)
+    expect(hls.instances[0].config.abrEwmaDefaultEstimateMax).toBe(10_000_000)
+
+    act(() => hls.instances[0].emit(hls.Events.MANIFEST_PARSED, { levels }))
+    act(() => player.setQuality(2))
+    expect(player.selectedQuality).toBe(2)
+    expect(hls.instances[0].currentLevel).toBe(2)
+    expect(hls.instances[0].config.capLevelToPlayerSize).toBe(false)
+    first.unmount()
+
+    render(<Harness />)
+    expect(hls.instances[1].config.capLevelToPlayerSize).toBe(false)
+    act(() => hls.instances[1].emit(hls.Events.MANIFEST_PARSED, { levels }))
+    expect(player.selectedQuality).toBe(2)
+    expect(hls.instances[1].currentLevel).toBe(2)
+
+    act(() => player.setQuality(-1))
+    expect(player.selectedQuality).toBe(-1)
+    expect(hls.instances[1].config.capLevelToPlayerSize).toBe(true)
+  })
+
   it('remembers a rung the viewer picked, and goes back to Auto when asked', () => {
+    saveQualityPreference(null)
     render(<Harness />)
     act(() => hls.instances[0].emit(hls.Events.MANIFEST_PARSED, { levels }))
 

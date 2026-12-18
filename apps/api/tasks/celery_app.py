@@ -27,12 +27,14 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     broker_connection_retry=True,
     broker_connection_max_retries=5,
-    broker_pool_limit=0,  # Disable connection pooling in web process to avoid stale connections
-    # Bound every broker socket call. Without this a Redis that accepts the
-    # connection but never answers (paused, network blackhole) hangs a publish
-    # forever and pins one of the four dispatch threads below. A publish is one
-    # LPUSH and a worker's BRPOP waits 1 s, so 5 s never fires on a live Redis.
-    broker_transport_options={"socket_timeout": 5, "socket_connect_timeout": 5},
+    broker_pool_limit=0,
+    worker_prefetch_multiplier=1,
+    task_ignore_result=True,
+    broker_transport_options={
+        "socket_timeout": 5,
+        "socket_connect_timeout": 5,
+        "visibility_timeout": 18000,
+    },
     task_queues=(
         Queue("default"),
         Queue("transcoding"),

@@ -3,12 +3,17 @@
 import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
-import { hlsStartConfig, saveBandwidth } from '@/lib/hls-bandwidth'
-
-// ─── Types ────────────────────────────────────────────────────────────────────
+import {
+  hlsStartConfig,
+  pickLevelForPreference,
+  saveBandwidth,
+  savedQualityPreference,
+  saveQualityPreference,
+} from '@/lib/hls-bandwidth'
 
 export interface QualityLevel {
   index: number
+  width?: number
   height: number
   bitrate: number
   label: string
@@ -62,9 +67,11 @@ export function canUseHlsJs(): boolean {
 export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
-  const syncIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const lastStoreSyncRef = useRef(0)
 
-  const { setPlayheadTime, seekTarget, setActiveAnnotation } = useReviewStore()
+  const setPlayheadTime = useReviewStore((s) => s.setPlayheadTime)
+  const seekTarget = useReviewStore((s) => s.seekTarget)
+  const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation)
 
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -74,6 +81,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
   const [isMuted, setIsMuted] = useState(false)
   const [playbackRate, setPlaybackRateState] = useState(1)
   const [qualityLevels, setQualityLevels] = useState<QualityLevel[]>([])
+  const qualityLevelsRef = useRef<QualityLevel[]>([])
   const [currentQuality, setCurrentQuality] = useState(-1) // -1 = no rung reported yet
   const [selectedQuality, setSelectedQuality] = useState(-1) // -1 = auto
   const [isLoading, setIsLoading] = useState(false)
@@ -82,20 +90,6 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
   const pseudoFullscreenRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Sync playhead to store at ~4fps to avoid excessive re-renders
-  useEffect(() => {
-    syncIntervalRef.current = setInterval(() => {
-      const video = videoRef.current
-      if (video && !video.paused) {
-        setPlayheadTime(video.currentTime)
-      }
-    }, 250)
-    return () => {
-      if (syncIntervalRef.current) clearInterval(syncIntervalRef.current)
-    }
-  }, [setPlayheadTime])
-
-  // React to external seek requests (e.g. clicking comment timecode)
   useEffect(() => {
     if (!seekTarget) return
     const video = videoRef.current
@@ -160,14 +154,27 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
 
     const onTimeUpdate = () => {
       setCurrentTime(video.currentTime)
-      // Update buffered end
+      const now = performance.now()
+      if (video.paused || now - lastStoreSyncRef.current >= 200) {
+        lastStoreSyncRef.current = now
+        setPlayheadTime(video.currentTime)
+      }
       if (video.buffered.length > 0) {
         setBuffered(video.buffered.end(video.buffered.length - 1))
       }
     }
 
+    const onSeeked = () => {
+      lastStoreSyncRef.current = performance.now()
+      setCurrentTime(video.currentTime)
+      setPlayheadTime(video.currentTime)
+    }
+
     const onPlay = () => { setIsPlaying(true); setActiveAnnotation(null) }
-    const onPause = () => setIsPlaying(false)
+    const onPause = () => {
+      setIsPlaying(false)
+      setPlayheadTime(video.currentTime)
+    }
     const onWaiting = () => setIsLoading(true)
     const onCanPlay = () => setIsLoading(false)
     const onVolumeChange = () => {
@@ -194,6 +201,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     video.addEventListener('webkitendfullscreen', onLeaveNativeFullscreen)
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
+    video.addEventListener('seeked', onSeeked)
     video.addEventListener('play', onPlay)
     video.addEventListener('pause', onPause)
     video.addEventListener('waiting', onWaiting)
@@ -206,12 +214,27 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     const isHlsSource = src.includes('.m3u8')
 
     if (isHlsSource && canUseHlsJs()) {
+      const preferredShortEdge = savedQualityPreference()
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        capLevelToPlayerSize: preferredShortEdge === null,
+        capLevelOnFPSDrop: true,
+        fpsDroppedMonitoringPeriod: 5000,
+        fpsDroppedMonitoringThreshold: 0.2,
+        abrEwmaDefaultEstimateMax: 10_000_000,
+        abrEwmaFastVoD: 2,
+        abrEwmaSlowVoD: 5,
+        abrBandWidthFactor: 0.9,
+        abrBandWidthUpFactor: 0.85,
+        maxBufferLength: 12,
+        maxMaxBufferLength: 30,
+        backBufferLength: 90,
         ...hlsStartConfig(),
         preferManagedMediaSource: false,
       })
+      let networkRetries = 0
+      let mediaRetries = 0
       hlsRef.current = hls
       hls.loadSource(src)
       hls.attachMedia(video)
@@ -219,24 +242,42 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         const levels: QualityLevel[] = data.levels.map((level: Level, index: number) => ({
           index,
+          width: level.width,
           height: level.height,
           bitrate: level.bitrate,
-          // Label by the short edge so vertical renditions read 1080p, not 1920p
           label: level.height
             ? `${Math.min(level.width || level.height, level.height)}p`
             : `${Math.round(level.bitrate / 1000)}kbps`,
         }))
+        qualityLevelsRef.current = levels
         setQualityLevels(levels)
-        setCurrentQuality(-1) // wait for the first active rung
-        setSelectedQuality(-1) // every new manifest starts on auto
+        setCurrentQuality(-1)
+        const matchedIndex = pickLevelForPreference(levels, preferredShortEdge)
+        if (matchedIndex !== -1) {
+          hls.config.capLevelToPlayerSize = false
+          hls.currentLevel = matchedIndex
+          setSelectedQuality(matchedIndex)
+        } else {
+          hls.config.capLevelToPlayerSize = true
+          setSelectedQuality(-1)
+        }
         setIsLoading(false)
       })
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          setError(`HLS error: ${data.type}`)
-          setIsLoading(false)
+        if (!data.fatal) return
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+          networkRetries += 1
+          hls.startLoad()
+          return
         }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 1) {
+          mediaRetries += 1
+          hls.recoverMediaError()
+          return
+        }
+        setError(`HLS error: ${data.type}`)
+        setIsLoading(false)
       })
 
       hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
@@ -260,6 +301,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       video.removeEventListener('webkitendfullscreen', onLeaveNativeFullscreen)
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
+      video.removeEventListener('seeked', onSeeked)
       video.removeEventListener('play', onPlay)
       video.removeEventListener('pause', onPause)
       video.removeEventListener('waiting', onWaiting)
@@ -279,7 +321,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
         video.load()
       }
     }
-  }, [src, setPlayheadTime])
+  }, [src, setPlayheadTime, setActiveAnnotation])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 
@@ -324,8 +366,18 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
   const setQuality = useCallback((levelIndex: number) => {
     const hls = hlsRef.current
     if (!hls) return
-    hls.currentLevel = levelIndex // -1 = auto
+    hls.config.capLevelToPlayerSize = levelIndex === -1
+    hls.currentLevel = levelIndex
     setSelectedQuality(levelIndex)
+    if (levelIndex === -1) {
+      saveQualityPreference(null)
+    } else {
+      const picked = qualityLevelsRef.current.find((l) => l.index === levelIndex)
+      const shortEdge = picked?.height
+        ? Math.min(picked.width || picked.height, picked.height)
+        : null
+      saveQualityPreference(shortEdge)
+    }
   }, [])
 
   const setVolume = useCallback((vol: number) => {

@@ -385,7 +385,7 @@ ALLOWED_POSTER_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 MAX_POSTER_SIZE = 10 * 1024 * 1024  # 10MB
 
 @router.post("/{project_id}/poster", response_model=ProjectResponse)
-async def upload_project_poster(
+def upload_project_poster(
     project_id: uuid.UUID,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -397,7 +397,7 @@ async def upload_project_poster(
     if file.content_type not in ALLOWED_POSTER_TYPES:
         raise HTTPException(status_code=400, detail="File must be JPEG, PNG, WebP, or GIF")
 
-    data = await file.read()
+    data = file.file.read()
     if len(data) > MAX_POSTER_SIZE:
         raise HTTPException(status_code=400, detail="File must be under 10MB")
 

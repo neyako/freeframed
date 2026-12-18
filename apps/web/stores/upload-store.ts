@@ -1,9 +1,18 @@
 import { create, type StateCreator } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import { api, ApiError } from '@/lib/api'
 import type { AssetResponse } from '@/types'
 
-const CHUNK_SIZE = 10 * 1024 * 1024 // 10 MB
+const SMALL_CHUNK_SIZE = 10 * 1024 * 1024
+const LARGE_CHUNK_SIZE = 32 * 1024 * 1024
+const LARGE_FILE_THRESHOLD = 200 * 1024 * 1024
+const UPLOAD_CONCURRENCY = 4
+const PRESIGN_BATCH_SIZE = 32
+const PRESIGN_MAX_AGE_MS = 45 * 60 * 1000
+
+function chunkSizeForFile(fileSize: number): number {
+  return fileSize > LARGE_FILE_THRESHOLD ? LARGE_CHUNK_SIZE : SMALL_CHUNK_SIZE
+}
 
 interface PutPartResult {
   etag: string
@@ -84,36 +93,119 @@ function isRetryable(err: unknown): boolean {
   return true
 }
 
-/**
- * Uploads one part, retrying with exponential backoff and jitter. A large file
- * is hundreds of PUTs; one transient 5xx or a brief network drop used to fail
- * the whole upload and throw away everything already sent. The presigned URL is
- * fetched on every attempt because it expires after an hour and a long upload
- * can outlive a URL fetched before a long backoff. A cancel is never retried.
- */
+interface CachedPartUrl {
+  url: string
+  fetchedAt: number
+}
+
+class LazyPartUrlCache {
+  private readonly cache = new Map<number, CachedPartUrl>()
+  private batchDisabled = false
+  private inflight: Promise<void> | null = null
+
+  constructor(
+    private readonly s3Key: string,
+    private readonly uploadId: string,
+    private readonly totalChunks: number,
+  ) {}
+
+  invalidate(): void {
+    this.cache.clear()
+  }
+
+  async getFresh(partNumber: number): Promise<string | undefined> {
+    if (this.totalChunks <= 1 || this.batchDisabled) return undefined
+
+    while (this.inflight) {
+      await this.inflight
+      if (this.batchDisabled) return undefined
+    }
+
+    const now = Date.now()
+    const hit = this.cache.get(partNumber)
+    if (hit && now - hit.fetchedAt < PRESIGN_MAX_AGE_MS) {
+      return hit.url
+    }
+
+    const batchStart = partNumber
+    const batchEnd = Math.min(this.totalChunks, batchStart + PRESIGN_BATCH_SIZE - 1)
+    const partNumbers: number[] = []
+    for (let n = batchStart; n <= batchEnd; n++) partNumbers.push(n)
+
+    let resolveInflight: () => void = () => {}
+    this.inflight = new Promise<void>((resolve) => {
+      resolveInflight = resolve
+    })
+
+    try {
+      const res = await api.post<{ parts?: Array<{ part_number: number; presigned_url: string }> }>(
+        '/upload/presign-parts',
+        { s3_key: this.s3Key, upload_id: this.uploadId, part_numbers: partNumbers },
+      )
+      if (!Array.isArray(res?.parts) || res.parts.length === 0) {
+        this.batchDisabled = true
+        return undefined
+      }
+      const fetchedAt = Date.now()
+      for (const item of res.parts) {
+        if (item?.presigned_url) {
+          this.cache.set(item.part_number, { url: item.presigned_url, fetchedAt })
+        }
+      }
+      return this.cache.get(partNumber)?.url
+    } catch (err) {
+      if (err instanceof ApiError && isPermanentStatus(err.status) && err.status !== 404 && err.status !== 405) {
+        throw err
+      }
+      this.batchDisabled = true
+      return undefined
+    } finally {
+      this.inflight = null
+      resolveInflight()
+    }
+  }
+}
+
 async function uploadPart(
   file: File,
   s3Key: string,
   uploadId: string,
   partNumber: number,
-  controller: AbortController,
+  chunkSize: number,
+  urlCache: LazyPartUrlCache,
+  signal: AbortSignal,
   onFraction: (fraction: number) => void,
 ): Promise<string> {
-  const start = (partNumber - 1) * CHUNK_SIZE
-  const chunk = file.slice(start, Math.min(start + CHUNK_SIZE, file.size))
+  const start = (partNumber - 1) * chunkSize
+  const chunk = file.slice(start, Math.min(start + chunkSize, file.size))
   let lastError: unknown
 
   for (let attempt = 1; attempt <= PART_MAX_ATTEMPTS; attempt++) {
+    let usedPrefetched = false
     try {
-      const { presigned_url } = await api.post<{ presigned_url: string }>('/upload/presign-part', {
-        s3_key: s3Key,
-        upload_id: uploadId,
-        part_number: partNumber,
-      })
-      const { etag } = await putPartWithProgress(presigned_url, chunk, controller.signal, onFraction)
+      let presignedUrl: string | undefined
+      if (attempt === 1) {
+        presignedUrl = await urlCache.getFresh(partNumber)
+        usedPrefetched = Boolean(presignedUrl)
+      }
+      if (!presignedUrl) {
+        const res = await api.post<{ presigned_url: string }>('/upload/presign-part', {
+          s3_key: s3Key,
+          upload_id: uploadId,
+          part_number: partNumber,
+        })
+        presignedUrl = res.presigned_url
+      }
+      const { etag } = await putPartWithProgress(presignedUrl, chunk, signal, onFraction)
       return etag
     } catch (err) {
-      if (controller.signal.aborted || isAbortError(err) || !isRetryable(err)) throw err
+      if (signal.aborted || isAbortError(err)) throw err
+      if (usedPrefetched && (err as PartUploadError)?.permanent && attempt < PART_MAX_ATTEMPTS) {
+        urlCache.invalidate()
+        lastError = err
+        continue
+      }
+      if (!isRetryable(err)) throw err
       lastError = err
       if (attempt === PART_MAX_ATTEMPTS) break
       const delay = PART_RETRY_BASE_MS * 2 ** (attempt - 1) + Math.random() * 250
@@ -123,12 +215,6 @@ async function uploadPart(
   throw lastError
 }
 
-/**
- * Uploads every part of a multipart upload in order and returns the part list
- * for /upload/complete. `onProgress` gets the overall percent (0-95; the last
- * 5 is the server finishing the upload). Used by both the new-asset and
- * new-version flows. Exported for tests.
- */
 export async function uploadAllParts(
   file: File,
   s3Key: string,
@@ -136,19 +222,82 @@ export async function uploadAllParts(
   controller: AbortController,
   onProgress: (percent: number) => void,
 ): Promise<Array<{ PartNumber: number; ETag: string }>> {
-  const totalChunks = Math.ceil(file.size / CHUNK_SIZE)
-  const parts: Array<{ PartNumber: number; ETag: string }> = []
-
-  for (let partNumber = 1; partNumber <= totalChunks; partNumber++) {
-    if (controller.signal.aborted) {
-      throw new DOMException('Upload cancelled', 'AbortError')
-    }
-    const etag = await uploadPart(file, s3Key, uploadId, partNumber, controller, (fraction) =>
-      onProgress(Math.round(((partNumber - 1 + fraction) / totalChunks) * 95)),
-    )
-    parts.push({ PartNumber: partNumber, ETag: etag })
+  if (controller.signal.aborted) {
+    throw new DOMException('Upload cancelled', 'AbortError')
   }
-  return parts
+
+  const chunkSize = chunkSizeForFile(file.size)
+  const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize))
+  const urlCache = new LazyPartUrlCache(s3Key, uploadId, totalChunks)
+
+  const batchController = new AbortController()
+  const onOuterAbort = () => batchController.abort()
+  controller.signal.addEventListener('abort', onOuterAbort, { once: true })
+
+  const partFractions = new Float64Array(totalChunks)
+  let lastReportedPercent = -1
+  const reportProgress = () => {
+    let sum = 0
+    for (let i = 0; i < totalChunks; i++) sum += partFractions[i]
+    const percent = Math.round((sum / totalChunks) * 95)
+    if (percent > lastReportedPercent) {
+      lastReportedPercent = percent
+      onProgress(percent)
+    }
+  }
+
+  const results: Array<{ PartNumber: number; ETag: string } | undefined> = new Array(totalChunks)
+  let nextIdx = 0
+  let firstError: unknown = null
+
+  const workerCount = Math.min(UPLOAD_CONCURRENCY, totalChunks)
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      if (batchController.signal.aborted || firstError !== null) return
+      const idx = nextIdx++
+      if (idx >= totalChunks) return
+      const partNumber = idx + 1
+      try {
+        const etag = await uploadPart(
+          file,
+          s3Key,
+          uploadId,
+          partNumber,
+          chunkSize,
+          urlCache,
+          batchController.signal,
+          (fraction) => {
+            partFractions[idx] = fraction
+            reportProgress()
+          },
+        )
+        partFractions[idx] = 1
+        reportProgress()
+        results[idx] = { PartNumber: partNumber, ETag: etag }
+      } catch (err) {
+        if (firstError === null) {
+          firstError = err
+          batchController.abort()
+        }
+        return
+      }
+    }
+  })
+
+  try {
+    await Promise.all(workers)
+  } finally {
+    controller.signal.removeEventListener('abort', onOuterAbort)
+  }
+
+  if (controller.signal.aborted) {
+    throw new DOMException('Upload cancelled', 'AbortError')
+  }
+  if (firstError !== null) {
+    throw firstError
+  }
+
+  return results as Array<{ PartNumber: number; ETag: string }>
 }
 
 /**
@@ -435,7 +584,16 @@ const storeCreator: StateCreator<UploadStore, [['zustand/persist', unknown]]> = 
     void runMultipartUpload(
       id,
       file,
-      (patch) => set((s) => ({ files: s.files.map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
+      (patch) =>
+        set((s) => {
+          const existing = s.files.find((f) => f.id === id)
+          if (!existing) return s
+          const changed = (Object.keys(patch) as Array<keyof UploadFile>).some(
+            (key) => existing[key] !== patch[key],
+          )
+          if (!changed) return s
+          return { files: s.files.map((f) => (f.id === id ? { ...f, ...patch } : f)) }
+        }),
       () =>
         api.post<InitiateResponse>('/upload/initiate', {
           project_id: projectId,
@@ -470,7 +628,16 @@ const storeCreator: StateCreator<UploadStore, [['zustand/persist', unknown]]> = 
     void runMultipartUpload(
       id,
       file,
-      (patch) => set((s) => ({ files: s.files.map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
+      (patch) =>
+        set((s) => {
+          const existing = s.files.find((f) => f.id === id)
+          if (!existing) return s
+          const changed = (Object.keys(patch) as Array<keyof UploadFile>).some(
+            (key) => existing[key] !== patch[key],
+          )
+          if (!changed) return s
+          return { files: s.files.map((f) => (f.id === id ? { ...f, ...patch } : f)) }
+        }),
       async () => {
         const res = await api.post<VersionInitiateResponse>(`/assets/${assetId}/versions`, {
           project_id: projectId,
@@ -599,11 +766,32 @@ const storeCreator: StateCreator<UploadStore, [['zustand/persist', unknown]]> = 
   },
 })
 
+let lastPersistedUploads: string | null = null
+
+const dedupedStorage: StateStorage = {
+  getItem: (name) => {
+    if (typeof window === 'undefined') return null
+    const val = window.localStorage.getItem(name)
+    lastPersistedUploads = val
+    return val
+  },
+  setItem: (name, value) => {
+    if (typeof window === 'undefined') return
+    if (value === lastPersistedUploads) return
+    lastPersistedUploads = value
+    window.localStorage.setItem(name, value)
+  },
+  removeItem: (name) => {
+    if (typeof window === 'undefined') return
+    lastPersistedUploads = null
+    window.localStorage.removeItem(name)
+  },
+}
+
 export const useUploadStore = create<UploadStore>()(
   persist(storeCreator, {
     name: 'ff-uploads',
-    // Only persist failed/cancelled items — in-progress uploads can't be resumed
-    // and successful ones are fetched from the API history on panel open.
+    storage: createJSONStorage(() => dedupedStorage),
     partialize: (state: UploadStore) => ({
       files: state.files.filter(
         (f: UploadFile) => f.status === 'failed' || f.status === 'cancelled',

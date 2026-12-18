@@ -218,6 +218,70 @@ function AttachmentThumb({ file }: { file: File }) {
 
 // ─── Comment input component (Frame.io style) ───────────────────────────────
 
+function PlayheadTimecodeBadge({
+  isCut,
+  markedRange,
+  rangeStart,
+  rangeEnd,
+  clearRange,
+  setRangeStart,
+}: {
+  isCut: boolean;
+  markedRange: { start: number; end: number } | null;
+  rangeStart: number | null;
+  rangeEnd: number | null;
+  clearRange: () => void;
+  setRangeStart: (t: number) => void;
+}) {
+  const playheadTime = useReviewStore((s) => s.playheadTime);
+  const formatPosition = useFormatPosition();
+
+  return (
+    <span
+      className={cn(
+        "self-start flex items-center gap-1.5 whitespace-nowrap font-mono text-[12px] tabular-nums leading-5 select-none",
+        rangeStart !== null || rangeEnd !== null ? "text-accent" : "text-text-secondary",
+      )}
+    >
+      {rangeStart !== null || rangeEnd !== null ? (
+        <>
+          {isCut && <Scissors className="h-3 w-3" aria-label="Cut" />}
+          {markedRange ? (
+            <TimecodeRange
+              start={formatPosition(markedRange.start)}
+              end={formatPosition(markedRange.end)}
+            />
+          ) : (
+            <Timecode value={formatPosition(rangeStart ?? rangeEnd ?? playheadTime)} />
+          )}
+          <button
+            onClick={() => clearRange()}
+            className="ml-0.5 text-accent/60 hover:text-accent transition-colors relative after:absolute after:-inset-2.5 after:content-['']"
+            title="Clear range"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </>
+      ) : (
+        <>
+          {playheadTime > 0 ? (
+            <Timecode value={formatPosition(playheadTime)} />
+          ) : (
+            <span className="font-sans">Whole video</span>
+          )}
+          <button
+            onClick={() => setRangeStart(playheadTime)}
+            className="ml-0.5 text-text-tertiary hover:text-text-primary transition-colors relative after:absolute after:-inset-2.5 after:content-['']"
+            title="Set range start (I)"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
 export function CommentInput({
   assetId,
   projectId,
@@ -230,26 +294,29 @@ export function CommentInput({
   visibilityLocked = false,
   className,
 }: CommentInputProps) {
-  const {
-    isDrawingMode,
-    drawingTool,
-    drawingColor,
-    playheadTime,
-    rangeStart,
-    rangeEnd,
-    pendingAnnotation,
-    toggleDrawingMode,
-    setIsDrawingMode,
-    setDrawingTool,
-    setDrawingColor,
-    setRangeStart,
-    clearRange,
-    setPendingAnnotation,
-    setActiveAnnotation,
-  } = useReviewStore();
+  const isDrawingMode = useReviewStore((s) => s.isDrawingMode);
+  const drawingTool = useReviewStore((s) => s.drawingTool);
+  const drawingColor = useReviewStore((s) => s.drawingColor);
+  const rangeStart = useReviewStore((s) => s.rangeStart);
+  const rangeEnd = useReviewStore((s) => s.rangeEnd);
+  const pendingAnnotation = useReviewStore((s) => s.pendingAnnotation);
+  const toggleDrawingMode = useReviewStore((s) => s.toggleDrawingMode);
+  const setIsDrawingMode = useReviewStore((s) => s.setIsDrawingMode);
+  const setDrawingTool = useReviewStore((s) => s.setDrawingTool);
+  const setDrawingColor = useReviewStore((s) => s.setDrawingColor);
+  const setRangeStart = useReviewStore((s) => s.setRangeStart);
+  const clearRange = useReviewStore((s) => s.clearRange);
+  const setPendingAnnotation = useReviewStore((s) => s.setPendingAnnotation);
+  const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation);
+  const playheadSignal = useReviewStore((s) =>
+    s.rangeStart !== null || s.rangeEnd !== null
+      ? s.playheadTime
+      : s.playheadTime > 0
+        ? 1
+        : 0,
+  );
 
   const { pauseVideo } = useReview();
-  const formatPosition = useFormatPosition();
 
   const { clear, undo, getJSON } = useDrawing();
 
@@ -364,8 +431,8 @@ export function CommentInput({
   const rangeActive = rangeStart !== null || rangeEnd !== null;
   const markedRange = (() => {
     if (!hasTimecode || !timecodeAttached || !rangeActive) return null;
-    const inPoint = rangeStart ?? playheadTime;
-    const outPoint = rangeEnd ?? playheadTime;
+    const inPoint = rangeStart ?? playheadSignal;
+    const outPoint = rangeEnd ?? playheadSignal;
     if (inPoint === outPoint) return null;
     return { start: Math.min(inPoint, outPoint), end: Math.max(inPoint, outPoint) };
   })();
@@ -500,16 +567,18 @@ export function CommentInput({
         finalAnnotation = annotationData;
       }
 
+      const currentPlayhead = useReviewStore.getState().playheadTime;
       const attachTime =
-        hasTimecode && timecodeAttached && (playheadTime > 0 || rangeActive);
+        hasTimecode && timecodeAttached && (currentPlayhead > 0 || rangeActive);
       let timecodeStart: number | undefined;
       let timecodeEnd: number | undefined;
       if (markedRange) {
         timecodeStart = markedRange.start;
         timecodeEnd = markedRange.end;
       } else if (attachTime) {
-        // A range collapsed to one point is a point comment at that point
-        timecodeStart = rangeActive ? (rangeStart ?? rangeEnd ?? playheadTime) : playheadTime;
+        timecodeStart = rangeActive
+          ? (rangeStart ?? rangeEnd ?? currentPlayhead)
+          : currentPlayhead;
       }
 
       await onSubmit({
@@ -589,60 +658,25 @@ export function CommentInput({
               dragOver && "outline-dashed outline-1 outline-text-secondary bg-bg-hover",
             )}
           >
-            {/* Timecode badge sits above the text so the text gets the full width */}
             {hasTimecode && (timecodeAttached || isDrawingMode) && (
-              <span
-                className={cn(
-                  "self-start flex items-center gap-1.5 whitespace-nowrap font-mono text-[12px] tabular-nums leading-5 select-none",
-                  // Red only while a range is marked (that's a cut); plain mono at rest
-                  rangeStart !== null || rangeEnd !== null ? "text-accent" : "text-text-secondary",
-                )}
-              >
-                {rangeStart !== null || rangeEnd !== null ? (
-                  // Range mode: the range is the cut (scissors) for members
-                  <>
-                    {isCut && <Scissors className="h-3 w-3" aria-label="Cut" />}
-                    {markedRange
-                      ? <TimecodeRange start={formatPosition(markedRange.start)} end={formatPosition(markedRange.end)} />
-                      : <Timecode value={formatPosition(rangeStart ?? rangeEnd ?? playheadTime)} />}
-                    <button
-                      onClick={() => clearRange()}
-                      className="ml-0.5 text-accent/60 hover:text-accent transition-colors relative after:absolute after:-inset-2.5 after:content-['']"
-                      title="Clear range"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {/* Before playback a note is about the whole video; it only
-                        gets a time once the playhead has moved (see attachTime) */}
-                    {playheadTime > 0 ? (
-                      <Timecode value={formatPosition(playheadTime)} />
-                    ) : (
-                      <span className="font-sans">Whole video</span>
-                    )}
-                    <button
-                      onClick={() => setRangeStart(playheadTime)}
-                      className="ml-0.5 text-text-tertiary hover:text-text-primary transition-colors relative after:absolute after:-inset-2.5 after:content-['']"
-                      title="Set range start (I)"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </>
-                )}
-              </span>
+              <PlayheadTimecodeBadge
+                isCut={isCut}
+                markedRange={markedRange}
+                rangeStart={rangeStart}
+                rangeEnd={rangeEnd}
+                clearRange={clearRange}
+                setRangeStart={setRangeStart}
+              />
             )}
             <textarea
               ref={textareaRef}
-              // Grows with the text, then scrolls; 16px on phones so iOS doesn't zoom
               className="block w-full resize-none overflow-y-auto bg-transparent px-0 py-1.5 text-[16px] leading-normal text-text-primary placeholder:text-text-tertiary focus:outline-none max-h-[35vh] md:max-h-[45vh] md:text-[14px]"
               placeholder={
                 replyToId
                   ? "Reply…"
                   : isCut
                     ? "Why cut this? (optional)"
-                    : hasTimecode && timecodeAttached && (playheadTime > 0 || rangeActive)
+                    : hasTimecode && timecodeAttached && (playheadSignal > 0 || rangeActive)
                       ? "Note at this frame"
                       : hasTimecode
                         ? "Note on the whole video"

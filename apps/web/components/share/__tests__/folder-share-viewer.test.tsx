@@ -42,11 +42,14 @@ vi.mock("@/components/review/review-provider", () => ({
 }));
 
 vi.mock("@/stores/review-store", () => ({
-  useReviewStore: () => ({
-    currentVersion,
-    isDrawingMode: false,
-    focusedCommentId: null,
-  }),
+  useReviewStore: (selector?: (s: Record<string, unknown>) => unknown) => {
+    const s = {
+      currentVersion,
+      isDrawingMode: false,
+      focusedCommentId: null,
+    }
+    return selector ? selector(s) : s
+  },
 }));
 
 vi.mock("@/hooks/use-comments", () => ({ useComments: () => ({}) }));

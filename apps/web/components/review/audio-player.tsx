@@ -34,7 +34,11 @@ interface AudioPlayerProps {
 }
 
 export function AudioPlayer({ asset, version, comments = [], className }: AudioPlayerProps) {
-  const { setPlayheadTime, seekTarget, timeFormat, setTimeFormat } = useReviewStore()
+  const setPlayheadTime = useReviewStore((s) => s.setPlayheadTime)
+  const seekTarget = useReviewStore((s) => s.seekTarget)
+  const timeFormat = useReviewStore((s) => s.timeFormat)
+  const setTimeFormat = useReviewStore((s) => s.setTimeFormat)
+  const lastAudioTickRef = React.useRef(0)
   const [timeFormatOpen, setTimeFormatOpen] = React.useState(false)
   const timeFormatRef = React.useRef<HTMLDivElement>(null)
 
@@ -66,29 +70,34 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
   loopRef.current = loop
   const [audioUrl, setAudioUrl] = React.useState<string | null>(null)
 
-  // Access share context for share-mode stream fetching
   let shareToken: string | undefined
   let shareSession: string | null | undefined
+  let initialShareStreamUrl: string | undefined
+  let initialShareVersionId: string | undefined
   try {
     const review = useReview()
     shareToken = review.shareToken
     shareSession = review.shareSession
-  } catch {
-    // Not inside ReviewProvider — normal mode
-  }
+    initialShareStreamUrl = review.asset?.stream_url ?? undefined
+    initialShareVersionId = review.asset?.latest_version?.id ?? undefined
+  } catch {}
 
-  // Fetch presigned URL
+  const versionId = version?.id
+
   React.useEffect(() => {
-    if (!version) return
+    if (!versionId) return
 
-    // In share mode, fetch via share endpoint
     if (shareToken) {
+      if (initialShareStreamUrl && (!initialShareVersionId || initialShareVersionId === versionId)) {
+        setAudioUrl(initialShareStreamUrl)
+        return
+      }
       let cancelled = false
       setIsLoading(true)
       setError(null)
       const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
       const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
-      fetch(`${API_URL}/share/${shareToken}/stream/${asset.id}?version_id=${version.id}${sp}`, {
+      fetch(`${API_URL}/share/${shareToken}/stream/${asset.id}?version_id=${versionId}${sp}`, {
         credentials: 'include',
       })
         .then(res => res.ok ? res.json() : Promise.reject(new Error('Failed to load audio')))
@@ -108,7 +117,7 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
       setDuration(0)
 
       try {
-        const data = await api.get<StreamResponse>(`/assets/${asset.id}/stream?version_id=${version.id}`)
+        const data = await api.get<StreamResponse>(`/assets/${asset.id}/stream?version_id=${versionId}`)
         if (!cancelled) setAudioUrl(data.url)
       } catch (err) {
         if (!cancelled) {
@@ -120,7 +129,7 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
 
     fetchUrl()
     return () => { cancelled = true }
-  }, [asset.id, shareToken, version?.id])
+  }, [asset.id, shareToken, shareSession, versionId, initialShareStreamUrl, initialShareVersionId])
 
   // Initialize WaveSurfer
   React.useEffect(() => {
@@ -161,6 +170,9 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
     })
 
     ws.on('audioprocess', (time: number) => {
+      const now = performance.now()
+      if (now - lastAudioTickRef.current < 200) return
+      lastAudioTickRef.current = now
       setCurrentTime(time)
       setPlayheadTime(time)
     })
@@ -171,7 +183,13 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
     })
 
     ws.on('play', () => setIsPlaying(true))
-    ws.on('pause', () => setIsPlaying(false))
+    ws.on('pause', () => {
+      setIsPlaying(false)
+      const time = ws.getCurrentTime()
+      lastAudioTickRef.current = performance.now()
+      setCurrentTime(time)
+      setPlayheadTime(time)
+    })
     ws.on('finish', () => {
       setIsPlaying(false)
       setCurrentTime(ws.getDuration())

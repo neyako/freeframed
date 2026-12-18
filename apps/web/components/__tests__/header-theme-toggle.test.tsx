@@ -14,22 +14,32 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('@/stores/breadcrumb-store', () => ({
-  useBreadcrumbStore: () => ({ labels: {}, extraCrumbs: [] }),
+  useBreadcrumbStore: (selector?: (s: { labels: Record<string, string>; extraCrumbs: unknown[] }) => unknown) => {
+    const s = { labels: {}, extraCrumbs: [] }
+    return selector ? selector(s) : s
+  },
 }))
 
 vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: () => ({
-    user: { name: 'Neya Ko', avatar_url: null },
-    logout: mocks.logout,
-  }),
+  useAuthStore: (selector?: (s: { user: { name: string; avatar_url: null }; logout: typeof mocks.logout }) => unknown) => {
+    const s = {
+      user: { name: 'Neya Ko', avatar_url: null },
+      logout: mocks.logout,
+    }
+    return selector ? selector(s) : s
+  },
 }))
 
 vi.mock('@/stores/upload-store', () => ({
-  useUploadStore: () => ({
-    files: [],
-    panelOpen: false,
-    togglePanel: mocks.togglePanel,
-  }),
+  useUploadStore: (selector?: (s: { files: unknown[]; panelOpen: boolean; togglePanel: typeof mocks.togglePanel; setPanelOpen: ReturnType<typeof vi.fn> }) => unknown) => {
+    const s = {
+      files: [],
+      panelOpen: false,
+      togglePanel: mocks.togglePanel,
+      setPanelOpen: vi.fn(),
+    }
+    return selector ? selector(s) : s
+  },
 }))
 
 vi.mock('@/stores/branding-store', () => ({
@@ -41,10 +51,13 @@ vi.mock('@/stores/branding-store', () => ({
 }))
 
 vi.mock('@/stores/theme-store', () => ({
-  useThemeStore: () => ({
-    theme: 'dark',
-    setTheme: mocks.setTheme,
-  }),
+  useThemeStore: (selector?: (s: { theme: string; setTheme: typeof mocks.setTheme }) => unknown) => {
+    const s = {
+      theme: 'dark',
+      setTheme: mocks.setTheme,
+    }
+    return selector ? selector(s) : s
+  },
 }))
 
 describe('Header theme toggle', () => {

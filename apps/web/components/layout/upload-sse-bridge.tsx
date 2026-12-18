@@ -23,11 +23,21 @@ export function UploadSSEBridge() {
     return Array.from(ids)
   }, [files])
 
-  // Fallback: poll every 5s when items are processing to catch missed SSE events
   useEffect(() => {
     if (processingProjectIds.length === 0) return
-    const timer = setInterval(() => { refreshProcessingItems() }, 5000)
-    return () => clearInterval(timer)
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      refreshProcessingItems()
+    }
+    const timer = setInterval(tick, 5000)
+    const onVisibility = () => {
+      if (!document.hidden) refreshProcessingItems()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [processingProjectIds.length, refreshProcessingItems])
 
   return (
@@ -40,7 +50,9 @@ export function UploadSSEBridge() {
 }
 
 function SSEListener({ projectId }: { projectId: string }) {
-  const { updateProcessingProgress, markProcessingComplete, markProcessingFailed } = useUploadStore()
+  const updateProcessingProgress = useUploadStore((s) => s.updateProcessingProgress)
+  const markProcessingComplete = useUploadStore((s) => s.markProcessingComplete)
+  const markProcessingFailed = useUploadStore((s) => s.markProcessingFailed)
 
   useSSE(projectId, {
     onTranscodeProgress: (data) => {

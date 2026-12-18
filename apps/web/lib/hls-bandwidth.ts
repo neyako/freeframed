@@ -1,35 +1,11 @@
 import type { HlsConfig } from 'hls.js'
 
-/**
- * Where playback starts in Auto for a returning viewer.
- *
- * Before a segment has loaded, hls.js guesses the bandwidth from the first
- * rendition in the manifest (our largest), capped at `abrEwmaDefaultEstimateMax`
- * (5 Mbps by default). The rungs are constant-quality encodes and the manifest's
- * BANDWIDTH is their peak segment bitrate, so whenever a rung peaks above 5 Mbps
- * playback starts below it and climbs once segments are measured, even on a link
- * that could carry it from the start.
- *
- * A viewer who played something here recently starts from the bandwidth measured
- * then. A first-time viewer gets hls.js's own capped guess, as before. Raising
- * that cap instead was tried upstream and made first frames several times slower
- * on ordinary links: the first segment then loads at the top rung and hls.js
- * cannot abandon it before the video has data.
- */
-
 const STORAGE_KEY = 'ff-hls-bandwidth'
-
-/** A measurement older than this says little about the connection now. */
+const QUALITY_STORAGE_KEY = 'ff-hls-quality'
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
-
-/**
- * Above any rung we encode, so a higher saved value buys nothing. Holding it
- * here keeps a measurement from a very fast network from counting as proof that
- * the next one is fast too.
- */
-const MAX_SAVED_BPS = 20_000_000
-
-/** Clock skew allowed before a saved time counts as being in the future. */
+const MAX_SAVED_BPS = 60_000_000
+const MAX_HINT_BPS = 25_000_000
+const MIN_HINT_BPS = 500_000
 const FUTURE_SKEW_MS = 60 * 1000
 
 interface SavedEstimate {
@@ -37,18 +13,21 @@ interface SavedEstimate {
   at: number
 }
 
+interface NetworkInformationLike {
+  downlink?: number
+  saveData?: boolean
+}
+
 function isUsable(bps: unknown): bps is number {
   return typeof bps === 'number' && Number.isFinite(bps) && bps > 0
 }
 
-/** The bandwidth measured on this browser's last playback, if recent. */
 export function savedBandwidth(now = Date.now()): number | undefined {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return undefined
     const saved = JSON.parse(raw) as Partial<SavedEstimate>
     if (!isUsable(saved.bps) || typeof saved.at !== 'number') return undefined
-    // A time ahead of now came from a wrong clock, so its age is unknown.
     if (saved.at > now + FUTURE_SKEW_MS) return undefined
     if (now - saved.at > MAX_AGE_MS) return undefined
     return Math.min(saved.bps, MAX_SAVED_BPS)
@@ -64,15 +43,65 @@ export function saveBandwidth(bps: number, now = Date.now()): void {
       STORAGE_KEY,
       JSON.stringify({ bps: Math.min(bps, MAX_SAVED_BPS), at: now }),
     )
+  } catch {}
+}
+
+export function networkHintBandwidth(): number | undefined {
+  if (typeof navigator === 'undefined') return undefined
+  const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection
+  if (!conn) return undefined
+  if (conn.saveData) return MIN_HINT_BPS
+  if (typeof conn.downlink !== 'number' || !Number.isFinite(conn.downlink) || conn.downlink <= 0) {
+    return undefined
+  }
+  const bps = Math.round(conn.downlink * 1_000_000)
+  return Math.max(MIN_HINT_BPS, Math.min(bps, MAX_HINT_BPS))
+}
+
+export function hlsStartConfig(): Partial<HlsConfig> {
+  const bps = savedBandwidth() ?? networkHintBandwidth()
+  return bps !== undefined ? { abrEwmaDefaultEstimate: bps } : {}
+}
+
+export function savedQualityPreference(): number | null {
+  try {
+    const raw = window.localStorage.getItem(QUALITY_STORAGE_KEY)
+    if (!raw || raw === 'auto') return null
+    const parsed = Number(raw)
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null
   } catch {
-    // Storage full or blocked: the next playback just guesses again.
+    return null
   }
 }
 
-/** hls.js settings for where Auto starts. */
-export function hlsStartConfig(): Partial<HlsConfig> {
-  const bps = savedBandwidth()
-  // Left unset with nothing saved: hls.js then makes its own first guess from
-  // the first rendition, which it only does while this is unconfigured.
-  return bps !== undefined ? { abrEwmaDefaultEstimate: bps } : {}
+export function saveQualityPreference(shortEdge: number | null): void {
+  try {
+    if (shortEdge === null) {
+      window.localStorage.removeItem(QUALITY_STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(QUALITY_STORAGE_KEY, String(shortEdge))
+    }
+  } catch {}
+}
+
+export function pickLevelForPreference(
+  levels: ReadonlyArray<{ index: number; width?: number; height: number }>,
+  preferredShortEdge: number | null,
+): number {
+  if (preferredShortEdge === null || levels.length === 0) return -1
+  const shortOf = (l: { width?: number; height: number }) =>
+    l.height ? Math.min(l.width || l.height, l.height) : 0
+  const exact = levels.find((l) => shortOf(l) === preferredShortEdge)
+  if (exact) return exact.index
+
+  let best = levels[0]
+  let bestDiff = Math.abs(shortOf(best) - preferredShortEdge)
+  for (let i = 1; i < levels.length; i++) {
+    const diff = Math.abs(shortOf(levels[i]) - preferredShortEdge)
+    if (diff < bestDiff) {
+      best = levels[i]
+      bestDiff = diff
+    }
+  }
+  return best.index
 }
