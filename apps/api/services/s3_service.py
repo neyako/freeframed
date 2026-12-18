@@ -1,10 +1,18 @@
 import os
 import re
+import threading
+import time
 from functools import lru_cache
+from urllib.parse import urlsplit
 import boto3
 from botocore.client import Config
 from botocore.exceptions import ClientError
 from ..config import settings
+
+_PRESIGN_GET_CACHE_MAX = 2048
+_presign_get_cache: dict[tuple, tuple[float, str]] = {}
+_presign_get_lock = threading.Lock()
+_internal_presign_clients: dict[tuple, "object"] = {}
 
 
 def _is_aws_s3() -> bool:
@@ -233,28 +241,97 @@ def build_download_filename(display_name: str, source: str | None) -> str:
     return f"{display_name}{ext}"
 
 
+def _get_internal_presign_client():
+    endpoint = None if _is_aws_s3() else settings.s3_endpoint
+    cache_key = (
+        endpoint,
+        settings.s3_access_key,
+        settings.s3_secret_key,
+        settings.s3_region,
+    )
+    cached = _internal_presign_clients.get(cache_key)
+    if cached is not None:
+        return cached
+    kwargs = {
+        "aws_access_key_id": settings.s3_access_key,
+        "aws_secret_access_key": settings.s3_secret_key,
+        "region_name": settings.s3_region,
+    }
+    if endpoint:
+        kwargs["endpoint_url"] = endpoint
+        kwargs["config"] = Config(
+            signature_version="s3v4", s3={"addressing_style": "path"}
+        )
+    else:
+        kwargs["config"] = Config(signature_version="s3v4")
+    client = boto3.client("s3", **kwargs)
+    _internal_presign_clients[cache_key] = client
+    return client
+
+
+def is_local_minio() -> bool:
+    return (
+        not _is_aws_s3()
+        and (settings.s3_endpoint or "").rstrip("/") == "http://127.0.0.1:9000"
+    )
+
+
+def generate_internal_presigned_get_path(s3_key: str, expires_in: int = 120) -> str:
+    s3 = _get_internal_presign_client()
+    url = s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": settings.s3_bucket, "Key": s3_key},
+        ExpiresIn=expires_in,
+    )
+    parts = urlsplit(url)
+    return f"/_internal_s3{parts.path}?{parts.query}"
+
+
 def generate_presigned_get_url(
     s3_key: str, expires_in: int = 3600, download_filename: str | None = None
 ) -> str:
-    """Generate a presigned GET URL for an object.
+    cache_ttl = min(1800, expires_in // 2)
+    cache_key = (
+        settings.s3_storage,
+        settings.s3_bucket,
+        settings.s3_public_endpoint,
+        settings.s3_endpoint,
+        settings.s3_access_key,
+        settings.s3_region,
+        s3_key,
+        expires_in,
+        download_filename,
+    )
+    now = time.monotonic()
+    if cache_ttl >= 15:
+        with _presign_get_lock:
+            hit = _presign_get_cache.get(cache_key)
+            if hit is not None and hit[0] > now:
+                return hit[1]
 
-    Args:
-        s3_key: The S3 object key.
-        expires_in: URL expiry in seconds.
-        download_filename: If set, adds Content-Disposition: attachment header
-                          so the browser downloads with this filename.
-    """
     s3 = _get_presign_client()
     params: dict = {"Bucket": settings.s3_bucket, "Key": s3_key}
     if download_filename:
         safe_name = re.sub(r"[\x00-\x1f\x7f]", "", download_filename)
         safe_name = safe_name.replace("\\", "\\\\").replace('"', '\\"')
         params["ResponseContentDisposition"] = f'attachment; filename="{safe_name}"'
-    return s3.generate_presigned_url(
+    url = s3.generate_presigned_url(
         "get_object",
         Params=params,
         ExpiresIn=expires_in,
     )
+
+    if cache_ttl >= 15:
+        with _presign_get_lock:
+            if len(_presign_get_cache) >= _PRESIGN_GET_CACHE_MAX:
+                expired = [k for k, (exp, _) in _presign_get_cache.items() if exp <= now]
+                for k in expired:
+                    del _presign_get_cache[k]
+                if len(_presign_get_cache) >= _PRESIGN_GET_CACHE_MAX:
+                    _presign_get_cache.clear()
+            _presign_get_cache[cache_key] = (now + cache_ttl, url)
+
+    return url
 
 
 def put_object(

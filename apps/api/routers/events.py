@@ -1,13 +1,11 @@
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Query, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 import uuid
 from typing import Optional
-from sqlalchemy.orm import Session
-from ..database import SessionLocal, get_db
-from ..middleware.auth import get_optional_user
+from ..database import SessionLocal
 from ..services.auth_service import decode_token, get_user_by_id
-from ..models.user import User, UserStatus
+from ..models.user import UserStatus
 from ..services.event_service import event_stream
 from ..models.project import ProjectRole
 from ..services.permissions import require_project_role
@@ -16,11 +14,6 @@ router = APIRouter(prefix="/events", tags=["events"])
 
 
 def _may_still_listen(project_id: uuid.UUID, user_id: uuid.UUID) -> bool:
-    """Whether this account can still read the project's events right now.
-
-    Opens its own short-lived session: the request's session sits in the
-    stream's lifetime and would answer from rows it loaded when the stream opened.
-    """
     db = SessionLocal()
     try:
         user = get_user_by_id(db, user_id)
@@ -35,24 +28,54 @@ def _may_still_listen(project_id: uuid.UUID, user_id: uuid.UUID) -> bool:
         db.close()
 
 
+def _authenticate_listener(
+    project_id: uuid.UUID,
+    auth_header: str,
+    access_cookie: Optional[str],
+    query_token: Optional[str],
+) -> uuid.UUID:
+    raw_token: Optional[str] = None
+    if auth_header.lower().startswith("bearer "):
+        raw_token = auth_header[7:].strip() or None
+    if not raw_token:
+        raw_token = access_cookie or query_token
+
+    if not raw_token:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
+
+    payload = decode_token(raw_token)
+    if not payload or payload.get("type") != "access":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
+
+    try:
+        user_id = uuid.UUID(payload["sub"])
+    except (KeyError, ValueError):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
+
+    db = SessionLocal()
+    try:
+        user = get_user_by_id(db, user_id)
+        if not user or user.status == UserStatus.deactivated:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
+        require_project_role(db, project_id, user, ProjectRole.editor)
+        return user.id
+    finally:
+        db.close()
+
+
 @router.get("/{project_id}")
 async def stream_events(
     project_id: uuid.UUID,
-    db: Session = Depends(get_db),
+    request: Request,
     token: Optional[str] = Query(None),
-    current_user: Optional[User] = Depends(get_optional_user),
 ):
-    # EventSource can't send Authorization headers, so accept token as query param
-    user = current_user
-    if not user and token:
-        payload = decode_token(token)
-        if payload and payload.get("type") == "access":
-            user = get_user_by_id(db, uuid.UUID(payload["sub"]))
-    if not user or user.status == UserStatus.deactivated:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
-
-    require_project_role(db, project_id, user, ProjectRole.editor)
-    user_id = user.id
+    user_id = await run_in_threadpool(
+        _authenticate_listener,
+        project_id,
+        request.headers.get("authorization", ""),
+        request.cookies.get("ff_access"),
+        token,
+    )
 
     async def still_allowed() -> bool:
         return await run_in_threadpool(_may_still_listen, project_id, user_id)
@@ -63,6 +86,7 @@ async def stream_events(
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
+            "Content-Encoding": "identity",
             "X-Accel-Buffering": "no",
         },
     )

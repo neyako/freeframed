@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy import func
+from sqlalchemy import exists, func, or_
 from sqlalchemy.orm import Session
 import os
 import uuid
@@ -115,33 +115,22 @@ def list_assets(
             raise HTTPException(status_code=400, detail="Invalid folder_id")
         query = query.filter(Asset.folder_id == folder_uuid)
 
-    assets = query.all()
-
     if not include_failed:
-        # Exclude assets where the only version is failed or still uploading
-        asset_ids = [a.id for a in assets]
-        if asset_ids:
-            # Find assets that have at least one non-failed, non-uploading version
-            usable = set(
-                row[0] for row in db.query(AssetVersion.asset_id).filter(
-                    AssetVersion.asset_id.in_(asset_ids),
-                    AssetVersion.deleted_at.is_(None),
-                    AssetVersion.processing_status.notin_([ProcessingStatus.failed, ProcessingStatus.uploading]),
-                ).distinct().all()
-            )
-            # Also include assets with no versions yet (just created)
-            has_any_version = set(
-                row[0] for row in db.query(AssetVersion.asset_id).filter(
-                    AssetVersion.asset_id.in_(asset_ids),
-                    AssetVersion.deleted_at.is_(None),
-                ).distinct().all()
-            )
-            assets = [a for a in assets if a.id in usable or a.id not in has_any_version]
+        has_usable = exists().where(
+            AssetVersion.asset_id == Asset.id,
+            AssetVersion.deleted_at.is_(None),
+            AssetVersion.processing_status.notin_([ProcessingStatus.failed, ProcessingStatus.uploading]),
+        )
+        has_any = exists().where(
+            AssetVersion.asset_id == Asset.id,
+            AssetVersion.deleted_at.is_(None),
+        )
+        query = query.filter(or_(has_usable, ~has_any))
 
     if limit is not None:
-        # Newest first, and only those get presigned thumbnails built
-        assets = sorted(assets, key=lambda a: a.created_at, reverse=True)[:limit]
+        query = query.order_by(Asset.created_at.desc()).limit(limit)
 
+    assets = query.all()
     return _build_asset_responses_bulk(assets, db)
 
 

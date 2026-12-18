@@ -10,17 +10,21 @@ from ..models.asset import Asset, AssetVersion
 from ..models.user import User
 
 
-def get_active_version(db: Session, asset: Asset, version_id: uuid.UUID) -> AssetVersion:
-    version = (
-        db.query(AssetVersion)
-        .filter(
-            AssetVersion.id == version_id,
-            AssetVersion.asset_id == asset.id,
-            AssetVersion.deleted_at.is_(None),
-        )
-        .with_for_update()
-        .first()
+def get_active_version(
+    db: Session,
+    asset: Asset,
+    version_id: uuid.UUID,
+    *,
+    for_update: bool = False,
+) -> AssetVersion:
+    query = db.query(AssetVersion).filter(
+        AssetVersion.id == version_id,
+        AssetVersion.asset_id == asset.id,
+        AssetVersion.deleted_at.is_(None),
     )
+    if for_update:
+        query = query.with_for_update()
+    version = query.first()
     if version is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -37,7 +41,7 @@ def upsert_approval(
     new_status: ApprovalStatus,
     note: str | None,
 ) -> Approval:
-    get_active_version(db, asset, version_id)
+    get_active_version(db, asset, version_id, for_update=True)
     # allow-soft-deleted: upsert restores a previously cleared approval row on (version_id, user_id)
     approval = (
         db.query(Approval)

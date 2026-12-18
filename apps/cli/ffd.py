@@ -16,10 +16,13 @@ FFD_TOKEN and FFD_API_URL (defaults to $FFD_URL/api, the all-in-one layout).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
+import math
 import mimetypes
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -302,20 +305,58 @@ def cmd_upload(args):
         init = client.post("/upload/initiate", {**body, "project_id": args.project, "folder_id": args.folder})
 
     ids = {k: init[k] for k in ("s3_key", "upload_id", "asset_id", "version_id")}
-    parts = []
-    try:
+    total_chunks = max(1, math.ceil(size / CHUNK_BYTES)) if size > 0 else 1
+    part_numbers = list(range(1, total_chunks + 1))
+
+    url_by_part: dict[int, str] = {}
+    batch_size = 100
+    for i in range(0, len(part_numbers), batch_size):
+        batch = part_numbers[i : i + batch_size]
+        try:
+            res = client.post(
+                "/upload/presign-parts",
+                {"s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_numbers": batch},
+            )
+            for item in res["parts"]:
+                url_by_part[item["part_number"]] = item["presigned_url"]
+        except FfdError:
+            for n in batch:
+                url_by_part[n] = client.post(
+                    "/upload/presign-part",
+                    {"s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_number": n},
+                )["presigned_url"]
+
+    uploaded_bytes = 0
+    progress_lock = threading.Lock()
+
+    def upload_chunk(part_num: int) -> dict:
+        nonlocal uploaded_bytes
+        offset = (part_num - 1) * CHUNK_BYTES
         with path.open("rb") as f:
-            n = 0
-            while chunk := f.read(CHUNK_BYTES):
-                n += 1
-                url = client.post("/upload/presign-part", {
-                    "s3_key": ids["s3_key"], "upload_id": ids["upload_id"], "part_number": n,
-                })["presigned_url"]
-                req = urllib.request.Request(url, data=chunk, method="PUT",
-                                             headers={"Content-Type": "application/octet-stream"})
-                with urllib.request.urlopen(req, timeout=300) as resp:
-                    parts.append({"PartNumber": n, "ETag": resp.headers["ETag"]})
-                print(f"\rUploading {min(n * CHUNK_BYTES, size) / size:6.1%}", end="", file=sys.stderr)
+            f.seek(offset)
+            chunk = f.read(CHUNK_BYTES)
+        req = urllib.request.Request(
+            url_by_part[part_num],
+            data=chunk,
+            method="PUT",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            etag = resp.headers["ETag"]
+        with progress_lock:
+            uploaded_bytes += len(chunk)
+            pct = uploaded_bytes / size if size > 0 else 1.0
+            print(f"\rUploading {min(pct, 1.0):6.1%}", end="", file=sys.stderr)
+        return {"PartNumber": part_num, "ETag": etag}
+
+    try:
+        workers = min(4, total_chunks)
+        if workers <= 1:
+            parts = [upload_chunk(1)]
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                parts = list(pool.map(upload_chunk, part_numbers))
+        parts.sort(key=lambda p: p["PartNumber"])
         print(file=sys.stderr)
         client.post("/upload/complete", {**ids, "parts": parts})
     except BaseException:

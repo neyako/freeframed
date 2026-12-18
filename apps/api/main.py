@@ -48,9 +48,7 @@ app = FastAPI(
 )
 
 app.add_middleware(SetupGuardMiddleware)
-# Compress JSON responses — comment lists and asset grids are large and remote
-# (WAN) reviewers feel the difference directly.
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
 # add_middleware prepends, so the one added last runs first. CORS has to be
 # outermost so setup-guard 503s and per-route 429s still carry CORS headers.
 app.add_middleware(

@@ -73,11 +73,19 @@ class InitiateUploadResponse(BaseModel):
 class PresignPartRequest(BaseModel):
     s3_key: str
     upload_id: str
-    part_number: int  # 1-indexed
+    part_number: int
 
 class PresignPartResponse(BaseModel):
     presigned_url: str
     part_number: int
+
+class PresignPartsRequest(BaseModel):
+    s3_key: str
+    upload_id: str
+    part_numbers: list[int]
+
+class PresignPartsResponse(BaseModel):
+    parts: list[PresignPartResponse]
 
 class UploadPart(BaseModel):
     PartNumber: int

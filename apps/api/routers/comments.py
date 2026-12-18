@@ -7,6 +7,7 @@ from typing import Optional, TypedDict
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session, aliased
 
 from ..config import settings
@@ -172,12 +173,13 @@ def _build_reaction_responses(
     ]
 
 
-class _CommentTreeData(TypedDict):
+class _CommentTreeData(TypedDict, total=False):
     comments_by_parent: dict[uuid.UUID, list[Comment]]
     annotations: dict[uuid.UUID, Annotation]
     attachments: dict[uuid.UUID, list[CommentAttachment]]
     reactions: dict[uuid.UUID, list[CommentReaction]]
     users: dict[uuid.UUID, User]
+    avatar_urls: dict[uuid.UUID, Optional[str]]
     guests: dict[uuid.UUID, GuestUser]
 
 
@@ -207,39 +209,76 @@ def _fetch_comment_tree_data(
     public_only: bool = False,
 ) -> _CommentTreeData:
     all_comments = list(top_level)
-    frontier = [comment.id for comment in top_level]
     comments_by_parent: dict[uuid.UUID, list[Comment]] = {}
-    parent = aliased(Comment)
 
-    for _ in range(depth):
-        if not frontier:
-            break
-        query = db.query(Comment).join(
-            parent,
-            parent.id == Comment.parent_id,
-        ).join(
-            AssetVersion,
-            AssetVersion.id == Comment.version_id,
-        ).filter(
-            parent.id.in_(frontier),
-            Comment.deleted_at.is_(None),
-            AssetVersion.deleted_at.is_(None),
-            AssetVersion.asset_id == Comment.asset_id,
-            Comment.version_id == parent.version_id,
-        )
+    if top_level and depth > 0:
         if asset_id is not None:
-            query = query.filter(Comment.asset_id == asset_id)
-        if version_id is not None:
-            query = query.filter(Comment.version_id == version_id)
-        if public_only:
-            query = query.filter(Comment.visibility == "public")
-        replies = query.order_by(Comment.created_at).all()
-        if not replies:
-            break
-        for reply in replies:
-            comments_by_parent.setdefault(reply.parent_id, []).append(reply)
-        all_comments.extend(replies)
-        frontier = [reply.id for reply in replies]
+            reply_query = (
+                db.query(Comment)
+                .join(AssetVersion, AssetVersion.id == Comment.version_id)
+                .filter(
+                    Comment.asset_id == asset_id,
+                    Comment.parent_id.isnot(None),
+                    Comment.deleted_at.is_(None),
+                    AssetVersion.deleted_at.is_(None),
+                    AssetVersion.asset_id == Comment.asset_id,
+                )
+            )
+            if version_id is not None:
+                reply_query = reply_query.filter(Comment.version_id == version_id)
+            if public_only:
+                reply_query = reply_query.filter(Comment.visibility == "public")
+
+            candidates_by_parent: dict[uuid.UUID, list[Comment]] = {}
+            for reply in reply_query.order_by(Comment.created_at).all():
+                candidates_by_parent.setdefault(reply.parent_id, []).append(reply)
+
+            version_by_id = {c.id: c.version_id for c in top_level}
+            frontier = [c.id for c in top_level]
+            for _ in range(depth):
+                next_frontier: list[uuid.UUID] = []
+                for parent_id in frontier:
+                    parent_version = version_by_id[parent_id]
+                    for reply in candidates_by_parent.get(parent_id, []):
+                        if reply.version_id != parent_version:
+                            continue
+                        comments_by_parent.setdefault(parent_id, []).append(reply)
+                        all_comments.append(reply)
+                        version_by_id[reply.id] = reply.version_id
+                        next_frontier.append(reply.id)
+                if not next_frontier:
+                    break
+                frontier = next_frontier
+        else:
+            frontier = [comment.id for comment in top_level]
+            parent = aliased(Comment)
+            for _ in range(depth):
+                if not frontier:
+                    break
+                query = db.query(Comment).join(
+                    parent,
+                    parent.id == Comment.parent_id,
+                ).join(
+                    AssetVersion,
+                    AssetVersion.id == Comment.version_id,
+                ).filter(
+                    parent.id.in_(frontier),
+                    Comment.deleted_at.is_(None),
+                    AssetVersion.deleted_at.is_(None),
+                    AssetVersion.asset_id == Comment.asset_id,
+                    Comment.version_id == parent.version_id,
+                )
+                if version_id is not None:
+                    query = query.filter(Comment.version_id == version_id)
+                if public_only:
+                    query = query.filter(Comment.visibility == "public")
+                replies = query.order_by(Comment.created_at).all()
+                if not replies:
+                    break
+                for reply in replies:
+                    comments_by_parent.setdefault(reply.parent_id, []).append(reply)
+                all_comments.extend(replies)
+                frontier = [reply.id for reply in replies]
 
     comment_ids = [comment.id for comment in all_comments]
     attachments: dict[uuid.UUID, list[CommentAttachment]] = {}
@@ -272,12 +311,18 @@ def _fetch_comment_tree_data(
         else {}
     )
 
+    avatar_urls = {
+        uid: avatar_service.effective_avatar_url(user)
+        for uid, user in users.items()
+    }
+
     return {
         "comments_by_parent": comments_by_parent,
         "annotations": _get_annotations_map(comment_ids, db),
         "attachments": attachments,
         "reactions": reactions,
         "users": users,
+        "avatar_urls": avatar_urls,
         "guests": guests,
     }
 
@@ -290,10 +335,16 @@ def _assemble_comment_response(
     author_info = None
     author = data["users"].get(comment.author_id) if comment.author_id else None
     if author:
+        avatar_urls = data.get("avatar_urls")
+        avatar_url = (
+            avatar_urls[author.id]
+            if avatar_urls is not None and author.id in avatar_urls
+            else avatar_service.effective_avatar_url(author)
+        )
         author_info = AuthorInfo(
             id=author.id,
             name=author.name,
-            avatar_url=avatar_service.effective_avatar_url(author),
+            avatar_url=avatar_url,
             is_agent=author.is_agent,
         )
     guest_author_info = None
@@ -349,10 +400,14 @@ def _send_mention_emails(db: Session, comment: Comment, asset: Asset, body: str,
     mentioned_users = []
 
     if mention_user_ids:
-        # Use explicit user IDs from frontend
-        for uid in set(mention_user_ids):
-            user = db.query(User).filter(User.id == uid, User.deleted_at.is_(None)).first()
-            if user and user.id != comment.author_id and not user.is_agent:
+        uid_set = set(mention_user_ids)
+        users = (
+            db.query(User)
+            .filter(User.id.in_(uid_set), User.deleted_at.is_(None))
+            .all()
+        )
+        for user in users:
+            if user.id != comment.author_id and not user.is_agent:
                 mentioned_users.append(user)
     else:
         # Fallback: parse @email from body
@@ -680,24 +735,26 @@ async def put_annotation_snapshot(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Store the browser's JPEG of the video frame with the drawing on top, so
-    agents reading feedback see exactly what was circled. Raw image/jpeg body."""
-    comment, asset = _get_comment_context(db, comment_id)
-    if comment.author_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Can only add a snapshot to your own comment")
-    _require_can_comment(db, asset, current_user)
-    annotation = db.query(Annotation).filter(Annotation.comment_id == comment.id).first()
-    if not annotation:
-        raise HTTPException(status_code=404, detail="Comment has no drawing")
     if _normalize_content_type(request.headers.get("content-type", "")) != "image/jpeg":
         raise HTTPException(status_code=415, detail="Snapshot must be image/jpeg")
     data = await request.body()
     if not 0 < len(data) <= _SNAPSHOT_MAX_BYTES:
         raise HTTPException(status_code=413, detail="Snapshot must be at most 5 MB")
-    key = f"comment-snapshots/{comment.id}.jpg"
-    s3_service.put_object(key, data, content_type="image/jpeg")
-    annotation.snapshot_s3_key = key
-    db.commit()
+
+    def _save_snapshot() -> None:
+        comment, asset = _get_comment_context(db, comment_id)
+        if comment.author_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Can only add a snapshot to your own comment")
+        _require_can_comment(db, asset, current_user)
+        annotation = db.query(Annotation).filter(Annotation.comment_id == comment.id).first()
+        if not annotation:
+            raise HTTPException(status_code=404, detail="Comment has no drawing")
+        key = f"comment-snapshots/{comment.id}.jpg"
+        s3_service.put_object(key, data, content_type="image/jpeg")
+        annotation.snapshot_s3_key = key
+        db.commit()
+
+    await run_in_threadpool(_save_snapshot)
 
 
 # ── Attachments ────────────────────────────────────────────────────────────────

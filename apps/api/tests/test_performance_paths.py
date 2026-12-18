@@ -1,0 +1,136 @@
+from types import SimpleNamespace
+import uuid
+from unittest.mock import MagicMock, patch
+
+from starlette.requests import Request
+
+from apps.api.config import settings
+from apps.api.routers import hls_proxy
+from apps.api.services import approval_service, s3_service
+
+
+def _fake_request(headers: dict[str, str] | None = None) -> Request:
+    raw_headers = [
+        (k.lower().encode("latin-1"), v.encode("latin-1"))
+        for k, v in (headers or {}).items()
+    ]
+    return Request({"type": "http", "headers": raw_headers})
+
+
+def test_presigned_get_url_caches_identical_requests() -> None:
+    s3_service._presign_get_cache.clear()
+    fake_client = MagicMock()
+    calls = 0
+
+    def sign(op, Params, ExpiresIn):
+        nonlocal calls
+        calls += 1
+        return f"http://nas.local/freeframe/{Params['Key']}?sig={calls}"
+
+    fake_client.generate_presigned_url.side_effect = sign
+
+    with (
+        patch.object(settings, "s3_storage", "minio"),
+        patch.object(settings, "s3_bucket", "freeframe"),
+        patch.object(settings, "s3_public_endpoint", "http://nas.local"),
+        patch.object(s3_service, "_get_presign_client", return_value=fake_client),
+    ):
+        first = s3_service.generate_presigned_get_url("processed/a/thumb.jpg")
+        second = s3_service.generate_presigned_get_url("processed/a/thumb.jpg")
+        other = s3_service.generate_presigned_get_url("processed/b/thumb.jpg")
+
+    assert first == second
+    assert first != other
+    assert calls == 2
+
+
+def test_hls_segment_reuses_auth_cache_and_uses_x_accel_redirect() -> None:
+    hls_proxy._hls_auth_cache.clear()
+    token = hls_proxy.create_hls_token(
+        "processed/p/v1",
+        asset_id=uuid.uuid4(),
+        version_id=uuid.uuid4(),
+    )
+    req = _fake_request({"x-use-accel": "1"})
+    fake_db = MagicMock()
+
+    with (
+        patch.object(hls_proxy, "SessionLocal", return_value=fake_db),
+        patch.object(hls_proxy, "_revalidate_hls_token", return_value="processed/p/v1") as reval,
+        patch.object(hls_proxy, "is_local_minio", return_value=True),
+        patch.object(
+            hls_proxy,
+            "generate_internal_presigned_get_path",
+            return_value="/_internal_s3/freeframe/processed/p/v1/0/seg_000.ts?X-Amz-Signature=ok",
+        ),
+    ):
+        resp1 = hls_proxy.hls_proxy("0/seg_000.ts", token=token, request=req)
+        resp2 = hls_proxy.hls_proxy("0/seg_001.ts", token=token, request=req)
+
+    assert reval.call_count == 1
+    assert resp1.status_code == 200
+    assert resp1.headers["X-Accel-Redirect"].startswith("/_internal_s3/")
+    assert resp1.headers["Cache-Control"] == "private, max-age=3600"
+    assert resp2.status_code == 200
+
+
+def test_hls_manifest_fetches_s3_once_via_lru_cache() -> None:
+    hls_proxy._manifest_cache.clear()
+    body = MagicMock()
+    body.read.return_value = b"#EXTM3U\n0/playlist.m3u8"
+    fake_s3 = MagicMock()
+    fake_s3.get_object.return_value = {"Body": body}
+
+    with patch.object(hls_proxy, "get_s3_client", return_value=fake_s3):
+        first = hls_proxy._fetch_manifest("processed/p/v1/master.m3u8")
+        second = hls_proxy._fetch_manifest("processed/p/v1/master.m3u8")
+
+    assert first == second == "#EXTM3U\n0/playlist.m3u8"
+    assert fake_s3.get_object.call_count == 1
+
+
+def test_batch_presign_parts_authorizes_once(client, mock_db, auth_headers, test_user) -> None:
+    version_id = uuid.uuid4()
+    media = SimpleNamespace(
+        version_id=version_id,
+        s3_key_raw="raw/p/a/v/original.mp4",
+        upload_id="up-1",
+    )
+    version = SimpleNamespace(id=version_id, created_by=test_user.id)
+    mock_db.first.side_effect = [media, version]
+
+    with patch(
+        "apps.api.routers.upload.presign_upload_part",
+        side_effect=lambda key, uid, num: f"https://s3.test/{key}?part={num}",
+    ) as mock_presign:
+        resp = client.post(
+            "/upload/presign-parts",
+            json={
+                "s3_key": "raw/p/a/v/original.mp4",
+                "upload_id": "up-1",
+                "part_numbers": [1, 2, 3],
+            },
+            headers=auth_headers,
+        )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [p["part_number"] for p in data["parts"]] == [1, 2, 3]
+    assert mock_presign.call_count == 3
+
+
+def test_get_active_version_only_locks_when_requested() -> None:
+    asset = SimpleNamespace(id=uuid.uuid4())
+    version_id = uuid.uuid4()
+
+    read_db = MagicMock()
+    read_query = read_db.query.return_value.filter.return_value
+    read_query.first.return_value = SimpleNamespace(id=version_id)
+    approval_service.get_active_version(read_db, asset, version_id)
+    read_query.with_for_update.assert_not_called()
+
+    write_db = MagicMock()
+    write_query = write_db.query.return_value.filter.return_value
+    write_query.with_for_update.return_value.first.return_value = SimpleNamespace(id=version_id)
+    approval_service.get_active_version(write_db, asset, version_id, for_update=True)
+    write_query.with_for_update.assert_called_once()

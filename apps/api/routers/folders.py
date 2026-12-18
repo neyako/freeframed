@@ -103,8 +103,39 @@ def _folder_name_guard(db: Session, name: Optional[str]):
         raise _folder_name_conflict(name) from e
 
 
+def _load_project_folder_graph(
+    db: Session,
+    folder_id: uuid.UUID,
+    *,
+    include_deleted: bool = False,
+) -> tuple[dict[uuid.UUID, list[uuid.UUID]], dict[uuid.UUID, Optional[uuid.UUID]]]:
+    if include_deleted:
+        # allow-soft-deleted: caller traverses soft-deleted folder subtrees
+        project_subq = db.query(Folder.project_id).filter(Folder.id == folder_id).scalar_subquery()
+        # allow-soft-deleted: caller traverses soft-deleted folder subtrees
+        rows = db.query(Folder.id, Folder.parent_id).filter(Folder.project_id == project_subq).all()
+    else:
+        project_subq = (
+            db.query(Folder.project_id)
+            .filter(Folder.id == folder_id, Folder.deleted_at.is_(None))
+            .scalar_subquery()
+        )
+        rows = (
+            db.query(Folder.id, Folder.parent_id)
+            .filter(Folder.project_id == project_subq, Folder.deleted_at.is_(None))
+            .all()
+        )
+    children_map: dict[uuid.UUID, list[uuid.UUID]] = {}
+    parent_map: dict[uuid.UUID, Optional[uuid.UUID]] = {}
+    for fid, pid in rows:
+        parent_map[fid] = pid
+        if pid is not None:
+            children_map.setdefault(pid, []).append(fid)
+    return children_map, parent_map
+
+
 def _get_descendant_ids(db: Session, folder_id: uuid.UUID) -> list[uuid.UUID]:
-    """Get all descendant folder IDs (BFS)."""
+    children_map, _ = _load_project_folder_graph(db, folder_id, include_deleted=False)
     descendants: list[uuid.UUID] = []
     queue = deque([folder_id])
     visited: set[uuid.UUID] = set()
@@ -116,21 +147,18 @@ def _get_descendant_ids(db: Session, folder_id: uuid.UUID) -> list[uuid.UUID]:
                 detail="Folder hierarchy contains a cycle",
             )
         visited.add(current)
-        children = (
-            db.query(Folder.id)
-            .filter(Folder.parent_id == current, Folder.deleted_at.is_(None))
-            .all()
-        )
-        for (child_id,) in children:
+        for child_id in children_map.get(current, ()):
             descendants.append(child_id)
             queue.append(child_id)
     return descendants
 
 
 def _get_depth(db: Session, folder_id: Optional[uuid.UUID]) -> int:
-    """Count depth from root to folder_id."""
+    if folder_id is None:
+        return 0
+    _, parent_map = _load_project_folder_graph(db, folder_id, include_deleted=False)
     depth = 0
-    current_id = folder_id
+    current_id: Optional[uuid.UUID] = folder_id
     visited: set[uuid.UUID] = set()
     while current_id:
         if current_id in visited:
@@ -140,13 +168,9 @@ def _get_depth(db: Session, folder_id: Optional[uuid.UUID]) -> int:
             )
         visited.add(current_id)
         depth += 1
-        folder = db.query(Folder.parent_id).filter(
-            Folder.id == current_id,
-            Folder.deleted_at.is_(None),
-        ).first()
-        if not folder:
+        if current_id not in parent_map:
             break
-        current_id = folder.parent_id
+        current_id = parent_map[current_id]
     return depth
 
 
@@ -217,7 +241,7 @@ def _parse_folder_filter(value: str) -> uuid.UUID:
 
 
 def _get_descendant_ids_including_deleted(db: Session, folder_id: uuid.UUID) -> list[uuid.UUID]:
-    """Get all descendant folder IDs including soft-deleted ones."""
+    children_map, _ = _load_project_folder_graph(db, folder_id, include_deleted=True)
     descendants: list[uuid.UUID] = []
     queue = deque([folder_id])
     visited: set[uuid.UUID] = set()
@@ -229,9 +253,7 @@ def _get_descendant_ids_including_deleted(db: Session, folder_id: uuid.UUID) -> 
                 detail="Folder hierarchy contains a cycle",
             )
         visited.add(current)
-        # allow-soft-deleted: function intentionally traverses soft-deleted descendants
-        children = db.query(Folder.id).filter(Folder.parent_id == current).all()
-        for (child_id,) in children:
+        for child_id in children_map.get(current, ()):
             descendants.append(child_id)
             queue.append(child_id)
     return descendants
@@ -242,7 +264,7 @@ def _max_subtree_depth(
     folder_id: uuid.UUID,
     excluded_ids: set[uuid.UUID] | None = None,
 ) -> int:
-    """Get the max depth of the subtree rooted at folder_id."""
+    children_map, _ = _load_project_folder_graph(db, folder_id, include_deleted=False)
     max_depth = 0
     queue = deque([(folder_id, 0)])
     visited: set[uuid.UUID] = set()
@@ -255,12 +277,7 @@ def _max_subtree_depth(
                 detail="Folder hierarchy contains a cycle",
             )
         visited.add(current)
-        children = (
-            db.query(Folder.id)
-            .filter(Folder.parent_id == current, Folder.deleted_at.is_(None))
-            .all()
-        )
-        for (child_id,) in children:
+        for child_id in children_map.get(current, ()):
             if child_id in excluded:
                 continue
             child_depth = depth + 1
