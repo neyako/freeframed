@@ -22,7 +22,6 @@ import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput, type CommentDraft } from '@/components/review/comment-input'
 import { AnnotationOverlay } from '@/components/review/annotation-overlay'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
-import { CutSummary } from '@/components/review/cut-summary'
 import { VersionSwitcher } from '@/components/review/version-switcher'
 import { API_URL, fetchShareStreamInfo, handleDownload, resolveStreamUrl } from './share-stream'
 import { ShareWatermark } from './share-watermark'
@@ -57,7 +56,6 @@ function ShareReviewInner({
   const currentVersion = useReviewStore((s) => s.currentVersion)
   const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
   const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
-  const runtime = currentVersion?.files?.find((f) => f.duration_seconds)?.duration_seconds ?? null
 
   const canComment = permission === 'comment'
   const versionReady = currentVersion?.processing_status === 'ready'
@@ -230,9 +228,6 @@ function ShareReviewInner({
 
       <ReviewWorkspace
         count={comments.length}
-        summary={runtime !== null && asset.asset_type === 'video' && comments.some(c => c.is_cut) && (
-          <CutSummary comments={comments} duration={runtime} target={null} />
-        )}
         discussion={canComment || comments.length ? close => (
           <CommentPanel
             comments={comments}

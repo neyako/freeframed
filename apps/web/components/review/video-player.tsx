@@ -24,6 +24,7 @@ import { resolveStreamUrl } from "@/components/share/share-stream";
 import { useReview } from "./review-provider";
 import { usePlaybackHold } from "./use-playback-hold";
 import { PlaybackIcon } from "./playback-icon";
+import { CutSummary } from "./cut-summary";
 import { VideoAmbient } from "./video-ambient";
 import { ProgressBar, releaseFocus } from "./progress-bar";
 import type { Comment } from "@/types";
@@ -37,6 +38,8 @@ interface StreamUrlResponse {
 interface VideoPlayerProps {
   assetId: string;
   comments?: Comment[];
+  target?: number | null;
+  onTargetChange?: (seconds: number | null) => void;
   overlay?: React.ReactNode;
   className?: string;
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
@@ -49,6 +52,8 @@ const SPEED_OPTIONS = [1, 1.25, 1.5, 2, 4, 8, 16] as const;
 export function VideoPlayer({
   assetId,
   comments = [],
+  target = null,
+  onTargetChange,
   overlay,
   className,
   initialStreamUrl,
@@ -319,7 +324,7 @@ export function VideoPlayer({
     }
   }, [toggleFullscreen]);
 
-  return (
+  const playerView = (
     <div
       ref={containerRef}
       style={{ "--video-aspect": aspect } as React.CSSProperties}
@@ -501,23 +506,13 @@ export function VideoPlayer({
           {!shareToken && <IconButton icon={<Repeat />} label="Loop" pressed={loop} onClick={() => setLoop(p => !p)} />}
         </div>
         {cuts.length > 0 && (
-          <div className="timeline-choice flex shrink-0 rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
-            {([false, true] as const).map((edit) => (
-              <button
-                key={String(edit)}
-                onClick={() => setEditView(edit)}
-                aria-pressed={editView === edit}
-                title={edit ? "Play it as cut" : "Original timeline"}
-                className={cn(
-                  "px-2.5 py-1 transition-colors",
-                  editView === edit ? "bg-bg-elevated text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                )}
-              >
-                {edit ? "Cut" : "Original"}
-                <span className="ml-1 tabular-nums md:hidden">{formatTime(edit ? toEditTime(duration, cuts) : duration)}</span>
-              </button>
-            ))}
-          </div>
+          <CutSummary
+            cuts={cuts}
+            duration={duration}
+            target={target}
+            onTargetChange={isFullscreen ? undefined : onTargetChange}
+            timeline={{ edited: editView, onChange: setEditView }}
+          />
         )}
         {qualityLevels.length > 1 ? (
           <Dialog.Root open={qualityOpen} onOpenChange={setQualityOpen}>
@@ -574,5 +569,14 @@ export function VideoPlayer({
         />
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {playerView}
+      {!isFullscreen && onTargetChange && !cuts.length && (
+        <CutSummary cuts={cuts} duration={duration} target={target} onTargetChange={onTargetChange} />
+      )}
+    </>
   );
 }

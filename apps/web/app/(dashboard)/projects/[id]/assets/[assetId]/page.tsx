@@ -39,6 +39,7 @@ import {
   FilePlus2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { mergedCuts } from '@/lib/cuts'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { ApiError } from '@/lib/api'
 import type { AssetResponse, FolderTreeNode, Project } from '@/types'
@@ -331,6 +332,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           <VideoPlayer
             assetId={asset.id}
             comments={comments}
+            target={target}
+            onTargetChange={handleTargetChange}
             className="flex-1 min-h-0"
             overlay={
               <>
@@ -467,9 +470,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
 
       <ReviewWorkspace
         count={comments.length}
-        summary={runtime !== null && (asset.asset_type === 'video' || asset.asset_type === 'audio') && (
+        summary={runtime !== null && asset.asset_type === 'audio' && (
           <CutSummary
-            comments={comments as any}
+            cuts={mergedCuts(comments, runtime)}
             duration={runtime}
             target={target}
             onTargetChange={handleTargetChange}
