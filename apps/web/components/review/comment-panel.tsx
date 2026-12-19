@@ -975,7 +975,7 @@ export function CommentPanel({
   return (
     <>
     <div className={cn("flex flex-col flex-1 min-h-0", className)}>
-      <div className="discussion-heading flex shrink-0 items-center justify-between gap-1 border-b border-border-secondary px-3">
+      <div className="discussion-heading flex shrink-0 items-center justify-between gap-1 px-3">
         <h2 className="pl-1 text-[15px] font-semibold tracking-tight">
           Comments <span className="ml-1 text-[13px] font-normal text-text-tertiary">{topLevel.length}</span>
         </h2>

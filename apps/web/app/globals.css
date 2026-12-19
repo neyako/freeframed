@@ -523,7 +523,7 @@ button.video-resolution { color: var(--text-primary); display: inline-flex; alig
   .review-video:has(video[data-portrait]) .review-transport > .ui-icbc { --size: 44px; --icon: 20px; }
   .review-video:has(video[data-portrait]) :is(.video-counter, button.video-resolution) { min-width: 44px; height: 44px; }
   .review-video.fixed .review-transport > .ui-icbc { margin-inline: 0; }
-  .discussion-heading { min-height: 42px; padding-inline: 0; border-bottom: 0; }
+  .discussion-heading { min-height: 42px; padding-inline: 0; }
   .discussion-heading .ui-icbc { --size: 40px; --icon: 18px; }
   .discussion-list { scrollbar-width: none; }
   .discussion-list::-webkit-scrollbar { display: none; }
