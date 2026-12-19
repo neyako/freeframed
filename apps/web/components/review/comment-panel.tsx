@@ -434,6 +434,21 @@ function CommentItem({
     (!!comment.guest_author_id && !!ownGuestCommentIds?.includes(comment.id));
   const avatarUrl = comment.author?.avatar_url ?? null;
   const isReplyingHere = replyingTo === comment.id && depth === 0;
+  React.useLayoutEffect(() => {
+    const item = itemRef.current;
+    const list = item?.parentElement;
+    if (!isReplyingHere || !item || !list) return;
+
+    function revealThread() {
+      item?.scrollIntoView?.({ block: "end" });
+    }
+
+    revealThread();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(revealThread);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [isReplyingHere]);
 
   // Group reactions by emoji
   const reactionGroups = React.useMemo(() => {
@@ -1098,7 +1113,7 @@ export function CommentPanel({
               <Search className="h-4 w-4" />
             </button>
           </div>
-          {onCollapse && <IconButton icon={<ChevronDown />} label="Hide comments" onClick={onCollapse} />}
+          {onCollapse && <IconButton className="collapse-comments" icon={<ChevronDown />} label="Hide comments" onClick={onCollapse} />}
         </div>
       </div>
 

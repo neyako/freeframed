@@ -1,4 +1,6 @@
 .workspace {
+  --away: 100% 0;
+  --side: 1;
   position: relative;
   overflow: clip;
   display: flex;
@@ -59,6 +61,8 @@
 
 @media (max-width: 767px), (max-width: 960px) and (max-height: 520px) {
   .workspace {
+    --away: 0 100%;
+    --side: 0;
     flex-direction: column;
     gap: 0;
     padding: 0 12px max(10px, env(safe-area-inset-bottom));
@@ -78,7 +82,7 @@
   .workspace[data-open=true] .preview { flex: 0 1 49%; }
   .workspace[data-open=true] .preview:has(video) { flex-basis: calc((100vw - 24px) * 0.5625 + 48px); }
   .workspace[data-open=true] .preview:has(video[data-portrait]) { flex-basis: 60%; }
-  .workspace[data-open=true]:has(:global(.reply-composer)) .preview { max-height: max(170px, 100% - 250px); }
+  .workspace[data-open=true]:has(:global(.reply-composer)) .preview { max-height: max(96px, 100% - 318px); }
   .workspace[data-drawing=true][data-open=true] .preview { flex: 1; }
   .workspace[data-drawing=true] .discussion { flex: none; }
   .workspace[data-drawing=true] .threads { display: none; }
@@ -86,6 +90,12 @@
 }
 
 @media (min-width: 560px) and (max-width: 960px) and (max-height: 520px) {
+  .workspace {
+    --away: 100% 0;
+    --side: 1;
+  }
+
+  .workspace[data-open=true]:has(:global(.reply-composer)) .preview { max-height: none; }
   .workspace[data-open=true] {
     display: grid;
     grid-template-columns: minmax(0, 1fr) min(46%, 340px);
@@ -102,13 +112,16 @@
   user-select: none;
 }
 
+@media (min-width: 768px), (min-width: 560px) and (max-height: 520px) {
+  .discussion :global(.collapse-comments) svg { rotate: -90deg; }
+  .discussion :global(.discussion-heading), .reopen { touch-action: pan-y pinch-zoom; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .preview { animation: reveal var(--motion-enter); }
 
   .discussion, .reopen {
-    --away: 100% 0;
-    transition: translate var(--motion-enter), opacity var(--motion-enter);
-    transition-property: translate, opacity, display;
+    transition: translate 280ms var(--motion-ease), opacity var(--motion-enter), display 280ms;
     transition-behavior: allow-discrete;
   }
 
@@ -125,7 +138,7 @@
   }
 
   .discussion[data-pulling], .reopen[data-pulling] {
-    translate: 0 var(--pull);
+    translate: var(--pull);
     transition: none;
   }
 
@@ -136,10 +149,6 @@
       opacity: 0;
       translate: var(--away);
     }
-  }
-
-  @media (max-width: 767px), (max-width: 960px) and (max-height: 520px) {
-    .discussion { --away: 0 100%; }
   }
 }
 

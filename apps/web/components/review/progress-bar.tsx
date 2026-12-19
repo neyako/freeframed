@@ -466,11 +466,11 @@ export function ProgressBar({
       {/* Track area */}
       <div
         ref={trackRef}
-        data-track className="relative w-full h-1.5 group-hover/progress:h-2 bg-border rounded-full before:absolute before:-inset-y-3 before:content-['']"
+        data-track className="relative w-full h-1.5 group-hover/progress:h-2 bg-text-primary/15 rounded-full before:absolute before:-inset-y-3 before:content-['']"
       >
         {/* Buffered range */}
         <div
-          className="absolute inset-y-0 left-0 bg-border-secondary rounded-full"
+          className="absolute inset-y-0 left-0 bg-text-primary/20 rounded-full"
           style={{ width: `${bufferedPercent}%` }}
         />
 

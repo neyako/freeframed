@@ -343,9 +343,17 @@
 }
 
 .video-counter, button.video-resolution { height: 40px; }
-.video-resolution { color: var(--text-secondary); font-weight: 500; }
-button.video-resolution { display: inline-flex; align-items: center; gap: 3px; justify-content: center; }
-button.video-resolution:hover { color: var(--text-primary); }
+.video-counter .counter-value {
+  display: inline-block;
+  line-height: 24px;
+  border-radius: 6px;
+  padding-inline: 6px;
+  background: var(--bg-tertiary);
+  transition: background-color 150ms;
+}
+.video-counter:hover .counter-value { background: var(--bg-hover); }
+.video-resolution { color: var(--text-tertiary); font-weight: 500; }
+button.video-resolution { color: var(--text-primary); display: inline-flex; align-items: center; gap: 3px; justify-content: center; }
 .video-popover {
   --menu-padding: 4px;
   position: absolute;
@@ -409,7 +417,8 @@ button.video-resolution:hover { color: var(--text-primary); }
 }
 
 .quality-options button:is(:hover, :focus-visible) { background: rgb(var(--text-primary-rgb) / 10%); }
-.quality-options button[aria-pressed="true"] { font-weight: 600; }
+.quality-options button:focus-visible { outline: 1px solid var(--border-focus); outline-offset: -1px; }
+.quality-options button[aria-pressed="true"] { font-weight: 600; background: rgb(var(--text-primary-rgb) / 10%); }
 
 .review-transport > .ui-icbc {
   --icon: 18px;

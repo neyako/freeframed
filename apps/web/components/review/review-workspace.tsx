@@ -23,7 +23,7 @@ function resizePreview(preview: HTMLElement, update: () => void) {
   if (!stage || !frame || !controls || !stage.animate) return update()
 
   const before = frame.getBoundingClientRect()
-  const top = controls.getBoundingClientRect().top
+  const bar = controls.getBoundingClientRect()
   for (const el of [stage, controls]) {
     el.getAnimations().filter(a => a.id === resize.id).forEach(a => a.cancel())
   }
@@ -34,13 +34,17 @@ function resizePreview(preview: HTMLElement, update: () => void) {
   if (!before.width || !after.width) return
   const x = before.left - after.left + (before.width - after.width) / 2
   const y = before.top - after.top + (before.height - after.height) / 2
-  const dy = top - controls.getBoundingClientRect().top
+  const target = controls.getBoundingClientRect()
+  const dy = bar.top - target.top
 
   stage.animate([
     { transform: `translate(${x}px, ${y}px) scale(${before.width / after.width})` },
     { transform: 'none' },
   ], resize)
-  controls.animate([{ translate: `0 ${dy}px` }, { translate: 'none' }], resize)
+  controls.animate([
+    { translate: `0 ${dy}px`, width: `${bar.width}px` },
+    { translate: 'none', width: `${target.width}px` },
+  ], resize)
 }
 
 export function ReviewWorkspace({ children, summary, discussion, composer, count }: WorkspaceProps) {
@@ -49,7 +53,7 @@ export function ReviewWorkspace({ children, summary, discussion, composer, count
   const visible = !!discussion && open
   const preview = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
-  const drag = useRef<{ id: number; y: number } | null>(null)
+  const drag = useRef<{ id: number; axis: 'clientX' | 'clientY'; start: number } | null>(null)
 
   function showComments(next: boolean) {
     const el = panel.current
@@ -72,20 +76,23 @@ export function ReviewWorkspace({ children, summary, discussion, composer, count
     const target = e.target as Element
     if (open && (!target.closest('.discussion-heading') || target.closest('button'))) return
 
-    drag.current = { id: e.pointerId, y: e.clientY }
+    const axis = getComputedStyle(e.currentTarget).getPropertyValue('--side').trim() === '1' ? 'clientX' : 'clientY'
+    drag.current = { id: e.pointerId, axis, start: e[axis] }
   }
 
   function moveDrag(e: PointerEvent<HTMLElement>) {
     if (drag.current?.id !== e.pointerId) return
-    const dy = e.clientY - drag.current.y
-    const offset = open ? Math.min(90, Math.max(0, dy)) : Math.max(-40, Math.min(0, dy))
+    const { axis, start } = drag.current
+    const distance = e[axis] - start
+    const offset = .75 * (open ? Math.min(90, Math.max(0, distance)) : Math.max(-40, Math.min(0, distance)))
     e.currentTarget.dataset.pulling = ''
-    e.currentTarget.style.setProperty('--pull', `${offset * .75}px`)
+    e.currentTarget.style.setProperty('--pull', axis === 'clientX' ? `${offset}px 0` : `0 ${offset}px`)
   }
 
   function endDrag(e: PointerEvent<HTMLElement>) {
     if (drag.current?.id !== e.pointerId) return
-    const distance = (e.clientY - drag.current.y) * (open ? 1 : -1)
+    const { axis, start } = drag.current
+    const distance = (e[axis] - start) * (open ? 1 : -1)
     drag.current = null
     delete e.currentTarget.dataset.pulling
     e.currentTarget.style.removeProperty('--pull')
