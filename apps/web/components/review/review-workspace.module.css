@@ -73,7 +73,7 @@
   }
 
   .workspace[data-open=true] .preview { flex: 0 1 49%; }
-  .workspace[data-open=true] .preview:has(video) { flex-basis: calc((100vw - 24px) * 0.5625 + 48px); }
+  .workspace[data-open=true] .preview:has(video) { flex-basis: auto; }
   .workspace[data-open=true] .preview:has(video[data-portrait]) { flex-basis: 60%; }
   .workspace[data-open=true]:has(:global(.reply-composer)) .preview { max-height: max(96px, 100% - 318px); }
   .workspace[data-drawing=true][data-open=true] .preview { flex: 1; }

@@ -363,7 +363,6 @@ interface CommentItemProps {
   depth?: number;
   currentUserId?: string;
   replyingTo?: string | null;
-  isFocused?: boolean;
   /** Id of a just-posted own comment to flash-highlight (scroll companion) */
   flashCommentId?: string | null;
   /** Omit to hide resolve controls (e.g. share viewers can't resolve) */
@@ -388,7 +387,6 @@ function CommentItem({
   depth = 0,
   currentUserId,
   replyingTo,
-  isFocused,
   flashCommentId,
   onResolve,
   onToggleCut,
@@ -404,6 +402,7 @@ function CommentItem({
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation);
   const setFocusedCommentId = useReviewStore((s) => s.setFocusedCommentId);
   const formatPosition = useFormatPosition();
+  const isFocused = useReviewStore((s) => s.focusedCommentId === comment.id);
   const itemRef = React.useRef<HTMLDivElement>(null);
   const [showReplies, setShowReplies] = React.useState(false);
   const hasNewReply = comment.replies?.some(r => r.id === flashCommentId);
@@ -500,7 +499,7 @@ function CommentItem({
 
   const flash = flashCommentId === comment.id;
   // Touch has no hover: a note's actions show once it's tapped (focused)
-  const touchActions = isFocused ? "pointer-coarse:opacity-100" : "";
+  const touchActions = isFocused ? "pointer-coarse:opacity-100" : "pointer-coarse:[&:not(:focus-within)]:sr-only";
   return (
     <div
       ref={itemRef}
@@ -533,7 +532,7 @@ function CommentItem({
       )}
       <div className={cn("min-w-0", depth > 0 && "py-2")}>
         <div className="relative flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-          <div className="flex min-w-0 flex-[1_1_128px] items-center gap-2">
+          <div className="flex min-w-0 flex-[1_1_108px] items-center gap-2">
             <ThreadAuthor name={authorName} src={avatarUrl} own={isOwn} createdAt={comment.created_at} />
           </div>
           {comment.annotation && (
@@ -600,7 +599,7 @@ function CommentItem({
             {onToggleCut && isRange && (
               <button
                 className={cn(
-                  "h-6 w-6 flex items-center justify-center rounded-full disabled:opacity-50",
+                  "h-6 w-6 flex items-center justify-center rounded-full disabled:opacity-50 pointer-coarse:h-8 pointer-coarse:w-8",
                   comment.is_cut
                     ? "text-accent hover:bg-bg-tertiary"
                     : cn("text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100", touchActions),
@@ -662,7 +661,7 @@ function CommentItem({
                 }}
                 title="Jump to timecode"
               >
-                {comment.is_cut && <Scissors className="h-3 w-3 text-accent" />}
+                {comment.is_cut && !onToggleCut && <Scissors className="h-3 w-3 text-accent" />}
                 <span className={guest ? undefined : "review-phone"}>
                   {formatTime(comment.timecode_start)}{isRange && `–${formatTime(comment.timecode_end!)}`}
                 </span>
@@ -844,7 +843,6 @@ export function CommentPanel({
   className,
   showExport,
 }: CommentPanelProps) {
-  const focusedCommentId = useReviewStore((s) => s.focusedCommentId);
   const setFocusedCommentId = useReviewStore((s) => s.setFocusedCommentId);
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation);
   const currentAsset = useReviewStore((s) => s.currentAsset);
@@ -1171,7 +1169,6 @@ export function CommentPanel({
               guest={guest}
               currentUserId={currentUserId}
               replyingTo={replyingTo}
-              isFocused={focusedCommentId === comment.id}
               flashCommentId={flashCommentId}
               onResolve={onResolve}
               onToggleCut={onToggleCut}
