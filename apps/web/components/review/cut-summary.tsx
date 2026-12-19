@@ -140,38 +140,45 @@ export function CutSummary({ comments, duration, target, onTargetChange }: CutSu
   )
 
   if (!cuts.length && target === null) {
-    return <div className="review-desktop shrink-0 px-2 text-right">{picker}</div>
+    return <div className="cut-summary review-desktop shrink-0 px-2 text-right">{picker}</div>
   }
 
   return (
-    <div className="review-desktop shrink-0 px-2 py-2">
-      <div className="flex items-baseline gap-2">
-        <span className="font-mono text-[13px] font-medium tabular-nums text-text-primary">{formatTime(shownAfter)}</span>
-        <span className="min-w-0 truncate text-[12.5px] text-text-tertiary">
-          {cuts.length === 0
-            ? 'runtime'
-            : target === null
-              ? `after cuts, from ${formatTime(duration)}`
-              : `from ${formatTime(duration)}`}
+    <div className="cut-summary shrink-0">
+      {cuts.length > 0 && (
+        <span className="review-phone text-xs tabular-nums text-text-secondary">
+          {formatTime(shownAfter)} after cuts · {formatTime(duration)} original
         </span>
-        <div className="ml-auto flex shrink-0 items-baseline gap-3">
-          {delta !== null && (
-            <span className={cn('font-mono text-[12px] tabular-nums', delta >= 0 ? 'text-status-success' : 'text-accent')}>
-              {delta >= 0 ? `${formatTime(delta)} left` : `${formatTime(-delta)} over`}
-            </span>
-          )}
-          {picker}
-        </div>
-      </div>
-
-      {target !== null && (
-        <div className="mt-2 h-1 overflow-hidden rounded-full bg-bg-tertiary">
-          <div
-            className={cn('h-full', after > target ? 'bg-accent' : 'bg-text-primary')}
-            style={{ width: `${Math.min(100, (after / target) * 100)}%` }}
-          />
-        </div>
       )}
+      <div className="review-desktop px-2 py-2">
+        <div className="flex items-baseline gap-2">
+          <span className="font-mono text-[13px] font-medium tabular-nums text-text-primary">{formatTime(shownAfter)}</span>
+          <span className="min-w-0 truncate text-[12.5px] text-text-tertiary">
+            {cuts.length === 0
+              ? 'runtime'
+              : target === null
+                ? `after cuts, from ${formatTime(duration)}`
+                : `from ${formatTime(duration)}`}
+          </span>
+          <div className="ml-auto flex shrink-0 items-baseline gap-3">
+            {delta !== null && (
+              <span className={cn('font-mono text-[12px] tabular-nums', delta >= 0 ? 'text-status-success' : 'text-accent')}>
+                {delta >= 0 ? `${formatTime(delta)} left` : `${formatTime(-delta)} over`}
+              </span>
+            )}
+            {picker}
+          </div>
+        </div>
+
+        {target !== null && (
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-bg-tertiary">
+            <div
+              className={cn('h-full', after > target ? 'bg-accent' : 'bg-text-primary')}
+              style={{ width: `${Math.min(100, (after / target) * 100)}%` }}
+            />
+          </div>
+        )}
+      </div>
     </div>
   )
 }

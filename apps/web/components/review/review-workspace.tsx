@@ -24,7 +24,8 @@ function resizePreview(preview: HTMLElement, update: () => void) {
 
   const before = frame.getBoundingClientRect()
   const bar = controls.getBoundingClientRect()
-  for (const el of [stage, controls]) {
+  const rows = Array.from(preview.querySelectorAll('.review-transport, .cut-summary'))
+  for (const el of [stage, ...rows]) {
     el.getAnimations().filter(a => a.id === resize.id).forEach(a => a.cancel())
   }
 
@@ -41,16 +42,19 @@ function resizePreview(preview: HTMLElement, update: () => void) {
     { transform: `translate(${x}px, ${y}px) scale(${before.width / after.width})` },
     { transform: 'none' },
   ], resize)
-  controls.animate([
-    { translate: `0 ${dy}px`, width: `${bar.width}px` },
-    { translate: 'none', width: `${target.width}px` },
-  ], resize)
+  for (const row of rows) {
+    row.animate([
+      { translate: `0 ${dy}px`, width: `${bar.width}px` },
+      { translate: 'none', width: `${target.width}px` },
+    ], resize)
+  }
 }
 
 export function ReviewWorkspace({ children, summary, discussion, composer, count }: WorkspaceProps) {
   const drawing = useReviewStore(s => s.isDrawingMode)
   const [open, setOpen] = useState(true)
   const visible = !!discussion && open
+  const label = count ? 'Comments' : 'Add a comment'
   const preview = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const drag = useRef<{ id: number; axis: 'clientX' | 'clientY'; start: number } | null>(null)
@@ -120,8 +124,17 @@ export function ReviewWorkspace({ children, summary, discussion, composer, count
         </aside>
       )}
       {discussion && !open && (
-        <button className={styles.reopen} type="button" onClick={() => showComments(true)} {...swipe}>
-          <MessageCircle size={16} /> {count ? `Comments (${count})` : 'Add a comment'}
+        <button
+          className={styles.reopen}
+          type="button"
+          title={label}
+          aria-label={count ? `Comments (${count})` : label}
+          onClick={() => showComments(true)}
+          {...swipe}
+        >
+          <MessageCircle size={16} />
+          <span className={styles.reopenLabel}>{label}</span>
+          {count > 0 && <span>{count}</span>}
         </button>
       )}
     </div>
