@@ -187,6 +187,7 @@ function stopMouse(e: React.PointerEvent) {
 interface CommentMarkerProps {
   comment: Comment
   leftPercent: number
+  gapPercent: number
   authorName: string
   avatarUrl: string | null
   isHovered: boolean
@@ -199,6 +200,7 @@ interface CommentMarkerProps {
 const CommentMarker = React.memo(function CommentMarker({
   comment,
   leftPercent,
+  gapPercent,
   authorName,
   avatarUrl,
   isHovered,
@@ -245,8 +247,8 @@ const CommentMarker = React.memo(function CommentMarker({
     <div
       ref={markerRef}
       data-comment-marker
-      className={cn('group/marker absolute top-0 -translate-x-1/2 cursor-pointer hover:z-10', isFocused && 'z-10')}
-      style={{ left: `${leftPercent}%` }}
+      className={cn('group/marker absolute top-0 w-3 min-w-[4px] pointer-coarse:w-5 -translate-x-1/2 cursor-pointer hover:z-10', isFocused && 'z-10')}
+      style={{ left: `${leftPercent}%`, maxWidth: `${gapPercent}%` }}
       onMouseEnter={onHover}
       onMouseLeave={onLeave}
       onPointerDown={stopMouse}
@@ -255,7 +257,7 @@ const CommentMarker = React.memo(function CommentMarker({
     >
       {/* A frame tick: red while the note is open, gray once resolved, white
           when focused. Who wrote it shows on hover, so the bar stays a ruler. */}
-      <div className="flex h-5 w-3 items-start justify-center pointer-coarse:w-5">
+      <div className="flex h-5 items-start justify-center">
         <span
           className={cn(
             'block w-[2px] rounded-[1px] transition-[height,background-color] duration-100',
@@ -440,7 +442,9 @@ export function ProgressBar({
   }, [isDragging, clearPreview])
 
   const pointMarkers = useMemo(
-    () => comments.filter((c) => c.timecode_start !== null && !c.resolved),
+    () => comments
+      .filter((c) => c.timecode_start !== null && !c.resolved)
+      .sort((a, b) => a.timecode_start! - b.timecode_start!),
     [comments],
   )
   const rangeMarkers = useMemo(
@@ -448,6 +452,7 @@ export function ProgressBar({
     [comments],
   )
 
+  const positions = pointMarkers.map(c => timeToPercent(c.timecode_start!))
   const playPercent = timeToPercent(currentTime)
   const bufferedPercent = timeToPercent(buffered)
 
@@ -546,13 +551,16 @@ export function ProgressBar({
           one comes to the front. */}
       {pointMarkers.length > 0 && (
         <div data-markers className="relative w-full h-5 mt-1">
-          {pointMarkers.map((c) => {
+          {pointMarkers.map((c, i) => {
+            const left = positions[i]
+            const gap = Math.min(left - (positions[i - 1] ?? -100), (positions[i + 1] ?? 200) - left)
             const authorName = c.author?.name ?? c.guest_author?.name ?? 'Unknown'
             return (
               <CommentMarker
                 key={c.id}
                 comment={c}
-                leftPercent={timeToPercent(c.timecode_start ?? 0)}
+                leftPercent={left}
+                gapPercent={gap}
                 authorName={authorName}
                 avatarUrl={c.author?.avatar_url ?? null}
                 // The frame preview wins while scrubbing over a range comment

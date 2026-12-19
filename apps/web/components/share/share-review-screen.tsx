@@ -1,6 +1,9 @@
 'use client'
 
 import * as React from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { dialogContentClass, dialogOverlayClass } from '@/components/ui/surface'
+import { Input } from '@/components/ui/input'
 import {
   Download,
   ArrowLeft,
@@ -319,48 +322,45 @@ function GuestIdentityPrompt({ onSave, onCancel }: { onSave: (name: string, emai
   const [email, setEmail] = React.useState('')
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
-      role="dialog"
-      aria-modal="true"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onCancel()
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing && name.trim() && email.trim()) onSave(name.trim(), email.trim())
-      }}
-    >
-      <div className="animate-ff-rise-in w-full max-w-sm rounded border border-border bg-bg-elevated p-5">
-        <h3 className="text-sm font-semibold text-text-primary mb-1">Leave a comment</h3>
-        <p className="text-xs text-text-tertiary mb-4">Enter your name and email to comment on this shared asset.</p>
-        <div className="space-y-3">
-          <input
-            type="text"
-            placeholder="Your name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-            autoFocus
-          />
-          <input
-            type="email"
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-          />
-        </div>
-        <div className="flex items-center justify-end gap-2 mt-4">
-          <button onClick={onCancel} className="px-3 py-1.5 text-xs text-text-tertiary hover:text-text-primary transition-colors">
-            Cancel
-          </button>
-          <button
-            disabled={!name.trim() || !email.trim()}
-            onClick={() => onSave(name.trim(), email.trim())}
-            className="px-4 py-1.5 rounded-md bg-text-primary text-xs font-medium text-text-inverse hover:opacity-90 disabled:opacity-50 transition-opacity"
+    <Dialog.Root open onOpenChange={open => { if (!open) onCancel() }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={dialogOverlayClass} />
+        <Dialog.Content className={`${dialogContentClass} max-h-[calc(100dvh-1rem)] guest-prompt max-w-sm overflow-y-auto overscroll-contain`}>
+          <Dialog.Title className="text-base font-semibold">Leave a comment</Dialog.Title>
+          <Dialog.Description className="mt-1 text-[13px] text-text-secondary">
+            Enter your name and email to post.
+          </Dialog.Description>
+          <form
+            className="mt-4 grid gap-3"
+            onSubmit={e => {
+              e.preventDefault()
+              if (name.trim() && email.trim()) onSave(name.trim(), email.trim())
+            }}
           >
-            Continue
-          </button>
-        </div>
-      </div>
-    </div>
+            <Input
+              aria-label="Your name"
+              placeholder="Your name"
+              autoComplete="name"
+              value={name}
+              onChange={e => setName(e.target.value)}
+              className="h-10 text-base sm:text-sm"
+            />
+            <Input
+              type="email"
+              aria-label="Email address"
+              placeholder="Email address"
+              autoComplete="email"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              className="h-10 text-base sm:text-sm"
+            />
+            <div className="col-span-full flex justify-end gap-2 pt-1">
+              <Button type="button" variant="ghost" size="lg" onClick={onCancel}>Cancel</Button>
+              <Button type="submit" size="lg" disabled={!name.trim() || !email.trim()}>Post</Button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

@@ -282,6 +282,12 @@
   .review-composer [data-visibility] svg:last-child { display: none; }
 }
 
+@media (max-height: 280px) {
+  .guest-prompt { max-width: 32rem; padding: 12px; }
+  .guest-prompt p { @apply sr-only; }
+  .guest-prompt form { margin-top: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}
+
 .review-header { height: 70px; }
 .review-phone { display: none; }
 .discussion-heading { min-height: 52px; }

@@ -561,7 +561,7 @@ function CommentItem({
           )}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {canReact && (
-              <div className={cn("review-desktop opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 transition-opacity", touchActions)}>
+              <div className={cn("review-desktop absolute pointer-coarse:static group-hover/comment:static focus-within:static opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 transition-opacity", touchActions)}>
                 <button
                   className="h-7 w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
                   onClick={() => setShowEmojiPicker((p) => !p)}
@@ -599,7 +599,7 @@ function CommentItem({
             {onToggleCut && isRange && (
               <button
                 className={cn(
-                  "h-6 w-6 flex items-center justify-center rounded-full disabled:opacity-50 pointer-coarse:h-8 pointer-coarse:w-8",
+                  "order-last h-6 w-6 flex items-center justify-center rounded-full disabled:opacity-50 pointer-coarse:h-8 pointer-coarse:w-8",
                   comment.is_cut
                     ? "text-accent hover:bg-bg-tertiary"
                     : cn("text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100", touchActions),
@@ -666,14 +666,11 @@ function CommentItem({
                   {formatTime(comment.timecode_start)}{isRange && `–${formatTime(comment.timecode_end!)}`}
                 </span>
                 {!guest && (
-                  <span className="review-desktop">
+                  <span className="review-desktop" title={isRange ? formatSpan(comment.timecode_end! - comment.timecode_start) : undefined}>
                     {isRange
                       ? <TimecodeRange start={formatPosition(comment.timecode_start)} end={formatPosition(comment.timecode_end!)} />
                       : <Timecode value={formatPosition(comment.timecode_start)} />}
                   </span>
-                )}
-                {comment.is_cut && isRange && (
-                  <span className="review-desktop text-text-tertiary">· {formatSpan(comment.timecode_end! - comment.timecode_start)}</span>
                 )}
               </button>
             )}
