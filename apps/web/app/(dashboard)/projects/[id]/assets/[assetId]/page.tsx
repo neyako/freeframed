@@ -377,14 +377,18 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     }
   }
 
+  const title = breadcrumbTrail && asset.name.startsWith(`${breadcrumbTrail} / `)
+    ? asset.name.slice(breadcrumbTrail.length + 3)
+    : asset.name
+
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden">
       <div className="review-header flex shrink-0 items-center gap-2 px-3 sm:gap-3 sm:px-6">
         <IconButton icon={<ArrowLeft />} label="Back" onClick={handleBack} />
         <div className="min-w-0">
           {/* Phones pick versions by tapping the name; wider screens get tabs */}
-          <div className="hidden truncate text-base font-semibold tracking-tight leading-tight text-text-primary sm:block">{asset.name}</div>
-          <VersionNameMenu name={asset.name} versions={versions} className="sm:hidden" />
+          <div className="hidden truncate text-base font-semibold tracking-tight leading-tight text-text-primary sm:block">{title}</div>
+          <VersionNameMenu name={title} versions={versions} className="sm:hidden" />
           <div className="review-desktop truncate text-[11.5px] leading-tight text-text-tertiary">
             {breadcrumbTrail}
           </div>

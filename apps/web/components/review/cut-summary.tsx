@@ -61,7 +61,7 @@ export function CutSummary({ comments, duration, target, onTargetChange }: CutSu
 
   const delta = target !== null ? target - after : null
   const preset = TARGET_PRESETS.find((p) => p.seconds === target)
-  const targetLabel = target === null ? 'Target' : `${preset?.label ?? 'Target'} ${formatTime(target)}`
+  const targetLabel = target === null ? 'Set duration target' : `${preset?.label ?? 'Target'} ${formatTime(target)}`
 
   function saveCustom() {
     const seconds = parseDuration(customText)
@@ -139,8 +139,11 @@ export function CutSummary({ comments, duration, target, onTargetChange }: CutSu
     </>
   )
 
+  if (!cuts.length && target === null) {
+    return <div className="review-desktop shrink-0 px-2 text-right">{picker}</div>
+  }
+
   return (
-    // One line with no target; the meter row only appears once there's a goal.
     <div className="review-desktop shrink-0 px-2 py-2">
       <div className="flex items-baseline gap-2">
         <span className="font-mono text-[13px] font-medium tabular-nums text-text-primary">{formatTime(shownAfter)}</span>

@@ -29,7 +29,7 @@
   border: var(--panel-border) solid var(--border-secondary);
 }
 
-.discussion[hidden] { display: none; }
+.discussion[hidden], .discussion:has(:global(.reply-composer)) > :global(.review-composer) { display: none; }
 
 .reopen {
   display: flex;
@@ -78,6 +78,7 @@
   .workspace[data-open=true] .preview { flex: 0 1 49%; }
   .workspace[data-open=true] .preview:has(video) { flex-basis: calc((100vw - 24px) * 0.5625 + 48px); }
   .workspace[data-open=true] .preview:has(video[data-portrait]) { flex-basis: 60%; }
+  .workspace[data-open=true]:has(:global(.reply-composer)) .preview { max-height: max(170px, 100% - 250px); }
   .workspace[data-drawing=true][data-open=true] .preview { flex: 1; }
   .workspace[data-drawing=true] .discussion { flex: none; }
   .workspace[data-drawing=true] .threads { display: none; }
@@ -105,7 +106,7 @@
   .preview { animation: reveal var(--motion-enter); }
 
   .discussion, .reopen {
-    --away: 22px 0;
+    --away: 100% 0;
     transition: translate var(--motion-enter), opacity var(--motion-enter);
     transition-property: translate, opacity, display;
     transition-behavior: allow-discrete;
@@ -120,7 +121,7 @@
     height: var(--panel-height);
     opacity: 0;
     translate: var(--away);
-    transition-duration: 140ms;
+    transition-duration: 280ms, 130ms, 280ms;
   }
 
   .discussion[data-pulling], .reopen[data-pulling] {
@@ -128,17 +129,22 @@
     transition: none;
   }
 
+  .reopen { animation: reopen 160ms var(--motion-ease) 135ms backwards; }
+
   @starting-style {
-    .discussion:not([hidden]), .reopen {
+    .discussion:not([hidden]) {
       opacity: 0;
       translate: var(--away);
     }
   }
 
   @media (max-width: 767px), (max-width: 960px) and (max-height: 520px) {
-    .discussion, .reopen { --away: 0 36px; }
-    .discussion[hidden] { translate: 0 110px; }
+    .discussion { --away: 0 100%; }
   }
+}
+
+@keyframes reopen {
+  from { opacity: 0; translate: 0 8px; }
 }
 
 @keyframes reveal {

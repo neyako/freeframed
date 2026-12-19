@@ -8,6 +8,7 @@ import {
   Play,
   Volume2,
   VolumeX,
+  ChevronDown,
   ChevronUp,
   Check,
   Repeat,
@@ -368,7 +369,7 @@ export function VideoPlayer({
           {overlay && <div className="absolute inset-0 overflow-hidden">{overlay}</div>}
         </div>
 
-        {!isPlaying && !isLoading && !error && !isDrawingMode && currentTime === 0 && (
+        {!qualityOpen && !isPlaying && !isLoading && !error && !isDrawingMode && currentTime === 0 && (
           <span aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center">
             <span className="grid h-12 w-12 place-items-center rounded-full bg-black/50 text-white sm:h-16 sm:w-16">
               <Play size={22} fill="currentColor" />
@@ -437,7 +438,7 @@ export function VideoPlayer({
               {remaining && "−"}
               <span className={shareToken || editCuts ? undefined : "review-phone"}>{formatTime(remaining ? Math.ceil(time) : time)}</span>
               {!shareToken && !editCuts && (
-                <span className="review-desktop font-mono"><Timecode value={displayTime(time)} /></span>
+                <span className="review-desktop font-mono"><Timecode value={displayTime(remaining && timeFormat === "standard" ? Math.ceil(time) : time)} /></span>
               )}
             </span>
           </button>
@@ -539,11 +540,21 @@ export function VideoPlayer({
             <Dialog.Trigger asChild>
               <button type="button" className="video-resolution" aria-label="Resolution" title={selectedLabel ?? autoLabel}>
                 <span className="counter-value" key={selectedQuality}>{qualityLabel}</span>
+                <ChevronDown size={12} aria-hidden />
               </button>
             </Dialog.Trigger>
             <Dialog.Portal container={containerRef.current}>
               <Dialog.Overlay className="quality-backdrop" />
-              <Dialog.Content className="quality-menu origin-bottom-right data-[state=open]:animate-ff-pop-in data-[state=closed]:animate-ff-pop-out" aria-describedby={undefined}>
+              <Dialog.Content
+                className="quality-menu origin-bottom-right data-[state=open]:animate-ff-pop-in data-[state=closed]:animate-ff-pop-out"
+                aria-describedby={undefined}
+                onOpenAutoFocus={e => {
+                  const selected = containerRef.current?.querySelector<HTMLButtonElement>('.quality-options [aria-pressed="true"]');
+                  if (!selected) return;
+                  e.preventDefault();
+                  selected.focus();
+                }}
+              >
                 <Dialog.Title className="sr-only">Video resolution</Dialog.Title>
                 <div className="quality-options">
                   {qualityOptions.map(level => (

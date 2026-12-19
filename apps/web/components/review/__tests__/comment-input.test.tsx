@@ -49,6 +49,7 @@ describe("CommentInput range comments", () => {
   beforeEach(() => {
     localStorage.clear();
     useReviewStore.setState({
+      timeFormat: "standard",
       playheadTime: 0,
       rangeStart: null,
       rangeEnd: null,
@@ -189,7 +190,9 @@ describe("CommentInput range comments", () => {
     act(() => {
       useReviewStore.setState({ rangeStart: 6.8, rangeEnd: 9 });
     });
-    // The chip reads the player clock (SMPTE timecode by default)
+    expect(screen.getByText("0:06")).toBeVisible();
+    expect(screen.getByText("0:09")).toBeVisible();
+    act(() => useReviewStore.getState().setTimeFormat("timecode"));
     expect(
       screen.getAllByText((_, el) => /^00:00:06:\d\d–00:00:09:00$/.test(el?.textContent ?? "")).length,
     ).toBeGreaterThan(0);
@@ -267,7 +270,7 @@ describe("CommentInput attachments", () => {
     expect(screen.getByText("50%")).toBeTruthy();
 
     await act(async () => finish());
-    expect(screen.getByTitle("Send (Enter)").textContent).toBe("");
+    expect(screen.getByRole("button", { name: "Post comment" })).toHaveTextContent("Post");
   });
 });
 

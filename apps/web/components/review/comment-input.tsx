@@ -5,7 +5,6 @@ import {
   Pencil,
   Paperclip,
   X,
-  ArrowUp,
   Smile,
   Clock,
   ChevronLeft,
@@ -234,7 +233,9 @@ function PlayheadTimecodeBadge({
   setRangeStart: (t: number) => void;
 }) {
   const playheadTime = useReviewStore((s) => s.playheadTime);
-  const formatPosition = useFormatPosition();
+  const { shareToken } = useReview();
+  const formatEditorPosition = useFormatPosition();
+  const formatPosition = shareToken ? formatTime : formatEditorPosition;
 
   return (
     <span
@@ -266,10 +267,12 @@ function PlayheadTimecodeBadge({
       ) : (
         <>
           {playheadTime > 0 ? (
-            <>
-              <span className="review-phone">{formatTime(playheadTime)}</span>
-              <span className="review-desktop"><Timecode value={formatPosition(playheadTime)} /></span>
-            </>
+            shareToken ? formatTime(playheadTime) : (
+              <>
+                <span className="review-phone">{formatTime(playheadTime)}</span>
+                <span className="review-desktop"><Timecode value={formatPosition(playheadTime)} /></span>
+              </>
+            )
           ) : (
             <span className="font-sans">Whole video</span>
           )}
@@ -519,7 +522,7 @@ export function CommentInput({
   React.useEffect(() => {
     if (!isCut) return;
     function handleEnter(e: KeyboardEvent) {
-      if (textareaRef.current?.closest("[hidden]")) return;
+      if (textareaRef.current?.closest("[hidden]") || textareaRef.current?.closest("aside")?.querySelector(".reply-composer")) return;
       if (e.key !== "Enter" || e.defaultPrevented || e.repeat || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
       const target = e.target as HTMLElement;
       if (
@@ -986,7 +989,7 @@ export function CommentInput({
                   onClick={handleSubmit}
                   disabled={!canSubmit || submitting}
                   className={cn(
-                    "inline-flex h-7 min-w-7 pointer-coarse:h-9 pointer-coarse:min-w-9 items-center justify-center rounded-md bg-text-primary text-text-inverse hover:opacity-90 disabled:opacity-25 disabled:cursor-not-allowed transition-opacity",
+                    "ff-button post-button",
                     uploadPercent !== null && "px-1.5 disabled:opacity-100",
                   )}
                   title="Send (Enter)"
@@ -994,9 +997,7 @@ export function CommentInput({
                 >
                   {uploadPercent !== null ? (
                     <span className="font-mono text-[10px] tabular-nums">{uploadPercent}%</span>
-                  ) : (
-                    visibilityLocked ? <span className="px-3 text-[13px] font-medium">Post</span> : <ArrowUp className="h-4 w-4" />
-                  )}
+                  ) : "Post"}
                 </button>
               )}
             </div>

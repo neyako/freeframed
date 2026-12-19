@@ -214,7 +214,7 @@ function ShareReviewInner({
           <Wordmark showName={false} className="text-lg" />
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold tracking-tight sm:text-base">{assetName}</h1>
+          <h1 className="line-clamp-2 break-words text-sm font-semibold leading-tight tracking-tight sm:line-clamp-1 sm:text-base">{assetName}</h1>
           {senderName && <p className="review-desktop truncate text-xs text-text-tertiary">Shared by {senderName}</p>}
         </div>
         <VersionSwitcher versions={versions} />

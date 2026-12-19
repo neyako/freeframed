@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { FolderOpen, Inbox, Search, Upload } from 'lucide-react'
+import { FolderOpen, Clapperboard, Search, Upload } from 'lucide-react'
 import { useUploadStore } from '@/stores/upload-store'
 import { useHomeModeStore } from '@/stores/home-mode-store'
 import { cn } from '@/lib/utils'
@@ -35,7 +35,7 @@ export function MobileNav({ onSearchOpen }: MobileNavProps) {
         aria-current={reviewActive ? 'page' : undefined}
         className={cn(tab, reviewActive ? active : inactive)}
       >
-        <Inbox className="h-5 w-5" strokeWidth={1.75} />
+        <Clapperboard className="h-5 w-5" strokeWidth={1.75} />
         Review
       </button>
       <Link href="/projects" aria-current={projectsActive ? 'page' : undefined} className={cn(tab, projectsActive ? active : inactive)}>

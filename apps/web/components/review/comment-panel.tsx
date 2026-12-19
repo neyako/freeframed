@@ -17,7 +17,6 @@ import {
   Search,
   X,
   Check,
-  Send,
   Lock,
   Download,
 } from "lucide-react";
@@ -241,14 +240,14 @@ function CommentMenu({
   );
 }
 
-// ─── Inline reply input (Frame.io style) ─────────────────────────────────────
-
-function InlineReplyInput({
+function ReplyInput({
   parentId,
+  author,
   onSubmit,
   onCancel,
 }: {
   parentId: string;
+  author: string;
   onSubmit: (parentId: string, body: string) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -291,69 +290,66 @@ function InlineReplyInput({
   }
 
   return (
-    <div className="animate-ff-row-in mt-2 border-t border-border pt-3 pb-1">
-      <textarea
-        ref={inputRef}
-        rows={1}
-        className="block w-full resize-none overflow-y-auto rounded-md border border-border bg-bg-tertiary px-3 py-2 text-[16px] leading-normal text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-border-focus max-h-[35vh] md:max-h-[45vh] md:text-[14px]"
-        placeholder="Reply…"
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={(e) => {
-          if (isSendEnter(e)) {
-            e.preventDefault();
-            handleSubmit();
-          }
-          if (e.key === "Escape") onCancel();
-        }}
-      />
-      <div className="flex items-center justify-between mt-2">
-        <div className="flex items-center gap-1">
-          <div className="review-desktop relative" ref={emojiRef}>
-            <button
-              onClick={() => setEmojiOpen((p) => !p)}
-              className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
-              title="Add emoji"
-            >
-              <Smile className="h-4 w-4" />
-            </button>
-            {emojiOpen && (
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 rounded-lg border border-border bg-bg-elevated shadow-2xl p-1.5 duration-100 w-[200px] animate-ff-rise-in">
-                <div className="grid grid-cols-8 gap-px">
-                  {REPLY_EMOJIS.map((e) => (
-                    <button
-                      key={e}
-                      className="h-6 w-6 rounded flex items-center justify-center text-sm hover:bg-bg-hover transition-colors"
-                      onClick={() => {
-                        setBody((prev) => prev + e);
-                        setEmojiOpen(false);
-                        inputRef.current?.focus();
-                      }}
-                    >
-                      {e}
-                    </button>
-                  ))}
-                </div>
+    <div className="reply-composer animate-ff-row-in">
+      <div className="flex items-center justify-between gap-2 pl-1">
+        <span className="truncate text-[13px] text-text-secondary">Replying to <strong className="font-medium text-text-primary">{author}</strong></span>
+        <button type="button" onClick={onCancel} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-bg-hover hover:text-text-primary" aria-label="Cancel reply">
+          <X size={16} />
+        </button>
+      </div>
+      <div className="flex items-end gap-1">
+        <textarea
+          ref={inputRef}
+          rows={1}
+          className="min-w-0 flex-1 resize-none overflow-y-auto text-text-primary placeholder:text-text-tertiary"
+          aria-label={`Reply to ${author}`}
+          placeholder="Reply…"
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onKeyDown={(e) => {
+            if (isSendEnter(e)) {
+              e.preventDefault();
+              handleSubmit();
+            }
+            if (e.key === "Escape") onCancel();
+          }}
+        />
+        <div className="review-desktop relative" ref={emojiRef}>
+          <button
+            onClick={() => setEmojiOpen((p) => !p)}
+            className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
+            title="Add emoji"
+          >
+            <Smile className="h-4 w-4" />
+          </button>
+          {emojiOpen && (
+            <div className="absolute bottom-full right-0 mb-2 z-50 rounded-lg border border-border bg-bg-elevated shadow-2xl p-1.5 duration-100 w-[200px] animate-ff-rise-in">
+              <div className="grid grid-cols-8 gap-px">
+                {REPLY_EMOJIS.map((e) => (
+                  <button
+                    key={e}
+                    className="h-6 w-6 rounded flex items-center justify-center text-sm hover:bg-bg-hover transition-colors"
+                    onClick={() => {
+                      setBody((prev) => prev + e);
+                      setEmojiOpen(false);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    {e}
+                  </button>
+                ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onCancel}
-            className="px-3 py-1 text-[12px] font-medium text-text-secondary hover:text-text-primary rounded-md border border-border hover:bg-bg-tertiary transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            aria-label="Send reply"
-            onClick={handleSubmit}
-            disabled={!body.trim() || submitting}
-            className="h-7 w-7 flex items-center justify-center rounded-md bg-text-primary text-text-inverse hover:opacity-90 disabled:opacity-25 disabled:cursor-not-allowed transition-opacity"
-          >
-            <Send className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <button
+          aria-label="Send reply"
+          onClick={handleSubmit}
+          disabled={!body.trim() || submitting}
+          className="post-button ff-button"
+        >
+          Post
+        </button>
       </div>
     </div>
   );
@@ -379,7 +375,6 @@ interface CommentItemProps {
   onAddReaction?: (commentId: string, emoji: string) => Promise<void>;
   onRemoveReaction?: (commentId: string, emoji: string) => Promise<void>;
   onReply: (parentId: string) => void;
-  onCancelReply: () => void;
   onSubmitReply?: (parentId: string, body: string) => Promise<void>;
   /** Query string appended to own-comment mutations (share-link auth context) */
   mutationQuery?: string;
@@ -401,7 +396,6 @@ function CommentItem({
   onAddReaction,
   onRemoveReaction,
   onReply,
-  onCancelReply,
   onSubmitReply,
   mutationQuery,
   ownGuestCommentIds,
@@ -786,15 +780,6 @@ function CommentItem({
             />
           )}
         </div>
-
-        {/* Inline reply input */}
-        {isReplyingHere && onSubmitReply && (
-          <InlineReplyInput
-            parentId={comment.id}
-            onSubmit={onSubmitReply}
-            onCancel={onCancelReply}
-          />
-        )}
       </div>
 
       {(showReplies || hasNewReply) && comment.replies?.map((reply) => (
@@ -811,7 +796,6 @@ function CommentItem({
           onAddReaction={onAddReaction}
           onRemoveReaction={onRemoveReaction}
           onReply={onReply}
-          onCancelReply={onCancelReply}
           onSubmitReply={onSubmitReply}
           mutationQuery={mutationQuery}
           ownGuestCommentIds={ownGuestCommentIds}
@@ -951,6 +935,8 @@ export function CommentPanel({
       );
     });
   }, [filtered, sortMode]);
+
+  const parent = replyingTo && topLevel.find(c => c.id === replyingTo);
 
   function handleReply(parentId: string) {
     setReplyingTo(parentId);
@@ -1178,13 +1164,21 @@ export function CommentPanel({
               onAddReaction={onAddReaction}
               onRemoveReaction={onRemoveReaction}
               onReply={handleReply}
-              onCancelReply={() => setReplyingTo(null)}
               onSubmitReply={onSubmitReply}
               mutationQuery={mutationQuery}
               ownGuestCommentIds={ownGuestCommentIds}
             />
           ))}
       </div>
+      {parent && onSubmitReply && (
+        <ReplyInput
+          key={parent.id}
+          parentId={parent.id}
+          author={parent.author?.name ?? parent.guest_author?.name ?? "Guest"}
+          onSubmit={onSubmitReply}
+          onCancel={() => setReplyingTo(null)}
+        />
+      )}
     </div>
     <FpsPromptDialog
       open={fpsPromptFormat !== null}

@@ -134,7 +134,7 @@ export function QuickShare() {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          "relative flex min-h-44 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border-strong bg-bg-secondary px-5 py-6 text-center transition-colors hover:border-text-tertiary focus-within:border-border-focus sm:min-h-[196px]",
+          "relative flex min-h-24 items-center justify-between gap-2 rounded-xl border border-border-strong bg-bg-secondary px-4 py-4 transition-colors hover:border-text-tertiary focus-within:border-border-focus sm:min-h-[180px] sm:flex-col sm:justify-center sm:gap-3 sm:border-dashed sm:text-center",
           dragKind === "video" && "border-accent bg-accent/10",
           dragKind === "other" && "border-status-error",
         )}
@@ -145,12 +145,12 @@ export function QuickShare() {
             {dragKind === "video" ? "Release to upload" : dragKind === "other" ? "Videos only" : (
               <>
                 <span className="hidden sm:inline sm:pointer-coarse:hidden">Drop a video here</span>
-                <span className="sm:hidden sm:pointer-coarse:inline">Tap to upload a video</span>
+                <span className="sm:hidden sm:pointer-coarse:inline">Tap to upload</span>
               </>
             )}
           </p>
         </div>
-        <Button type="button" className="after:absolute after:inset-0" onClick={() => inputRef.current?.click()}>
+        <Button type="button" className="h-10 shrink-0 after:absolute after:inset-0" onClick={() => inputRef.current?.click()}>
           <Upload /> Choose video
         </Button>
         <input

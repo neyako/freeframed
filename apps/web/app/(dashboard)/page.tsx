@@ -12,6 +12,7 @@ import { useMounted } from "@/hooks/use-mounted";
 import { cn, formatAgo } from "@/lib/utils";
 import { MediaBadges } from "@/components/projects/asset-card";
 import { QuickShare } from "@/components/dashboard/quick-share";
+import { ClipTitle } from "@/components/shared/clip-title";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -57,7 +58,7 @@ function AssetCard({ asset, onDelete, list }: AssetCardProps) {
   const open = asset.open_comment_count ?? 0;
   return (
     <div className={cn("group relative min-w-0", list && "border-b border-border-secondary py-3")}>
-      <Link href={`/projects/${asset.project_id}/assets/${asset.id}`} className={cn("block", list && "flex items-center gap-4 pr-10")}>
+      <Link href={`/projects/${asset.project_id}/assets/${asset.id}`} className={list ? "flex items-center gap-4 pr-10" : "flex h-full flex-col"}>
         <div style={{ viewTransitionName: `asset-${asset.id}` }} className={cn(
           "media-preview relative flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-bg-tertiary text-text-tertiary",
           list ? "w-[88px] shrink-0 rounded-md" : "w-full",
@@ -76,9 +77,9 @@ function AssetCard({ asset, onDelete, list }: AssetCardProps) {
           )}
           {!list && <MediaBadges asset={asset} openNotes={0} />}
         </div>
-        <div className={cn("min-w-0 flex-1", !list && "pt-2.5")}>
-          <p className="truncate text-sm font-medium tracking-[-0.015em] text-text-primary">{asset.name}</p>
-          <div className="mt-1 flex items-center gap-2 text-xs tabular-nums text-text-tertiary">
+        <div className={cn("min-w-0 flex-1", !list && "flex flex-col justify-between gap-1 pt-2.5")}>
+          <p title={asset.name} className="line-clamp-2 text-balance break-words text-sm font-medium tracking-[-0.015em] text-text-primary sm:line-clamp-1"><ClipTitle name={asset.name} /></p>
+          <div className={cn("flex items-center gap-1 text-xs tabular-nums text-text-tertiary", list && "mt-1")}>
             {asset.latest_version && <span>v{asset.latest_version.version_number} ·</span>}
             <span>{mounted && formatAgo(asset.updated_at)}</span>
             {open > 0 && <span className="ml-auto flex items-center gap-1 text-text-secondary" title={`${open} open comments`}>
@@ -216,7 +217,7 @@ export default function HomePage() {
   );
 
   return (
-    <div className="workspace-body flex flex-col gap-8">
+    <div className="workspace-body flex flex-col gap-5 sm:gap-8">
       <h1 className="sr-only">Review</h1>
       <QuickShare />
 

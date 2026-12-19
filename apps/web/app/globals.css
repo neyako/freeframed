@@ -5,19 +5,19 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-primary-rgb: 16 16 18;
-  --bg-secondary-rgb: 25 25 28;
-  --bg-tertiary-rgb: 34 34 38;
-  --bg-elevated-rgb: 39 39 43;
-  --bg-hover: #303035;
-  --border-primary: #323236;
-  --border-secondary: #27272b;
-  --border-strong: #49494f;
-  --border-focus: #95959f;
-  --text-primary-rgb: 246 246 247;
-  --text-secondary: #c0c0c8;
-  --text-tertiary: #96969f;
-  --text-inverse: #111113;
+  --bg-primary-rgb: 0 0 0;
+  --bg-secondary-rgb: 19 19 19;
+  --bg-tertiary-rgb: 30 30 30;
+  --bg-elevated-rgb: 38 38 38;
+  --bg-hover: #303030;
+  --border-primary: #343434;
+  --border-secondary: #282828;
+  --border-strong: #505050;
+  --border-focus: #999999;
+  --text-primary-rgb: 255 255 255;
+  --text-secondary: #c6c6c6;
+  --text-tertiary: #a3a3a3;
+  --text-inverse: #101010;
   --accent-rgb: 248 67 76;
   --accent-hover: #ff5760;
   --scrim: rgb(0 0 0 / 62%);
@@ -193,6 +193,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  scrollbar-gutter: stable;
   padding: var(--panel-padding);
 }
 
@@ -216,6 +217,49 @@
 
 .discussion-note [title="Jump to timecode"] {
   border-radius: calc(var(--card-radius) - var(--note-inset));
+}
+
+.post-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  border-radius: 8px;
+  padding-inline: 13px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--text-primary);
+  color: var(--text-inverse);
+}
+
+.post-button:disabled {
+  background: var(--bg-hover);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
+
+.post-button:enabled:hover { opacity: .88; }
+
+.reply-composer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 6px 8px;
+  margin: var(--panel-padding);
+  margin-top: 0;
+  border: 1px solid var(--border-focus);
+  border-radius: var(--card-radius);
+  background: var(--bg-tertiary);
+}
+
+.reply-composer textarea {
+  max-height: 18dvh;
+  line-height: 1.5;
+  padding: 4px;
+  font-size: 14px;
+  background: transparent;
+  outline: none;
 }
 
 .review-composer {
@@ -300,6 +344,7 @@
 
 .video-counter, button.video-resolution { height: 40px; }
 .video-resolution { color: var(--text-secondary); font-weight: 500; }
+button.video-resolution { display: inline-flex; align-items: center; gap: 3px; justify-content: center; }
 button.video-resolution:hover { color: var(--text-primary); }
 .video-popover {
   --menu-padding: 4px;
@@ -340,7 +385,7 @@ button.video-resolution:hover { color: var(--text-primary); }
   border: 1px solid rgb(var(--text-primary-rgb) / 22%);
   border-radius: var(--radius-lg);
   color: var(--text-primary);
-  background: rgb(var(--bg-primary-rgb) / 72%);
+  background: rgb(var(--bg-primary-rgb) / 84%);
   backdrop-filter: blur(16px);
   box-shadow: var(--shadow-overlay);
   font-size: 13px;
@@ -404,6 +449,14 @@ button.video-resolution:hover { color: var(--text-primary); }
   .review-transport > .ui-icbc:last-child { margin-right: -8px; }
   .discussion-heading { min-height: 42px; padding-inline: 0; border-bottom: 0; }
   .discussion-heading .ui-icbc { --size: 40px; --icon: 18px; }
+  .discussion-list { scrollbar-width: none; }
+  .discussion-list::-webkit-scrollbar { display: none; }
+  .discussion-note .note-reply::before { content: ""; position: absolute; inset: -4px; }
+  .post-button { height: 36px; }
+  .reply-composer { margin: 8px 0 0; background: var(--bg-secondary); }
+  .reply-composer textarea { font-size: 16px; }
+  .review-header .ui-icbc { --size: 38px; --icon: 17px; }
+  .review-header .ff-button { min-height: 38px; }
   .discussion-note { background: var(--bg-secondary); border-color: var(--border-secondary); }
   .video-counter, .video-resolution { font-size: 12px; }
   .video-timeline { margin-right: 0; }
@@ -425,7 +478,7 @@ button.video-resolution:hover { color: var(--text-primary); }
   .review-composer:not([data-drawing]) .composer-text { flex-direction: row; gap: 8px; align-items: center; }
   .review-composer .composer-time { align-self: center; }
   .review-composer textarea { min-width: 0; max-height: 18dvh; }
-  .review-composer .composer-send > button { justify-self: end; grid-column: 2; grid-row: 1; height: 34px; min-width: 34px; }
+  .review-composer .composer-send > button { justify-self: end; grid-column: 2; grid-row: 1; height: 36px; min-width: 40px; }
   .review-composer [data-note-tools] { grid-column: 1; grid-row: 2; }
   .review-composer .composer-visibility { grid-column: 1 / -1; grid-row: 2; justify-self: end; white-space: nowrap; }
   .review-composer:not(:focus-within):not([data-active]) :is([data-note-tools], .composer-visibility) { display: none; }
