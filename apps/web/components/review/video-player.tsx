@@ -12,7 +12,6 @@ import {
   ChevronUp,
   Check,
   Repeat,
-  Download,
 } from "lucide-react";
 import { cn, formatTime } from "@/lib/utils";
 import { IconButton } from "@/components/affect/icon-button";
@@ -43,8 +42,6 @@ interface VideoPlayerProps {
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
   initialStreamUrl?: string | null;
   poster?: string | null;
-  /** When set, a download button appears in the transport bar. Gate by permission at the call site. */
-  onDownload?: () => void;
 }
 
 const SPEED_OPTIONS = [1, 1.25, 1.5, 2, 4, 8, 16] as const;
@@ -56,7 +53,6 @@ export function VideoPlayer({
   className,
   initialStreamUrl,
   poster,
-  onDownload,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
@@ -382,10 +378,9 @@ export function VideoPlayer({
           </div>
         )}
 
-        {/* Hold-to-fast indicator */}
-        {isHoldingFast && (
-          <div className="animate-ff-rise-in pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded bg-black/70 px-2.5 py-1 font-mono text-xs text-white">
-            2x ››
+        {(isHoldingFast || playbackRate !== 1) && (
+          <div role="status" className="animate-ff-rise-in pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded bg-black/70 px-2.5 py-1 font-mono text-xs text-white">
+            {isHoldingFast ? 2 : playbackRate}×
           </div>
         )}
 
@@ -504,16 +499,6 @@ export function VideoPlayer({
             onClick={toggleMute}
           />
           {!shareToken && <IconButton icon={<Repeat />} label="Loop" pressed={loop} onClick={() => setLoop(p => !p)} />}
-          {/* Download (only when caller grants permission) */}
-          {onDownload && (
-            <button
-              onClick={onDownload}
-              className="flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-primary transition-colors"
-              aria-label="Download"
-            >
-              <Download className="h-4 w-4" />
-            </button>
-          )}
         </div>
         {cuts.length > 0 && (
           <div className="timeline-choice flex shrink-0 rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">

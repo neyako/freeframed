@@ -149,6 +149,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
 
     const onLoadedMetadata = () => {
       setDuration(video.duration)
+      setPlaybackRateState(video.playbackRate)
       setIsLoading(false)
     }
 

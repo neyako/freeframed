@@ -91,7 +91,7 @@ export function ShareDialog({ assetId }: ShareDialogProps) {
       <div
         aria-hidden
         className={cn(
-          "fixed inset-x-0 bottom-0 top-14 z-40 bg-black/40 transition-opacity duration-150",
+          "fixed inset-x-0 bottom-0 top-[var(--header-height)] z-40 bg-black/40 transition-opacity duration-150",
           dropdownOpen ? "opacity-100" : "opacity-0 pointer-events-none",
         )}
         onClick={() => setDropdownOpen(false)}
@@ -103,8 +103,8 @@ export function ShareDialog({ assetId }: ShareDialogProps) {
             keyframes means no unmount race. */}
         <div
           className={cn(
-            "fixed left-2 right-2 top-16 z-50 w-auto sm:left-auto sm:right-2 sm:w-[460px]",
-            "max-h-[calc(100dvh-4.5rem)] sm:max-h-[min(calc(100dvh-8rem),42rem)] overflow-y-auto overscroll-contain",
+            "fixed left-2 right-2 top-[calc(var(--header-height)+8px)] z-50 w-auto sm:left-auto sm:right-2 sm:w-[460px]",
+            "max-h-[min(calc(100dvh-var(--header-height)-16px),42rem)] overflow-y-auto overscroll-contain",
             "rounded-xl border border-border bg-bg-elevated shadow-xl overflow-x-hidden origin-top-right animate-ff-pop-in",
           )}
         >

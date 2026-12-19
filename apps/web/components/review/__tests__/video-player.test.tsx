@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   togglePlay: vi.fn(),
   play: vi.fn(),
   pause: vi.fn(),
+  seek: vi.fn(),
   setPlaybackRate: vi.fn(),
 }))
 
@@ -31,7 +32,7 @@ vi.mock('@/hooks/use-video-player', () => ({
     play: mocks.play,
     pause: mocks.pause,
     togglePlay: mocks.togglePlay,
-    seek: vi.fn(),
+    seek: mocks.seek,
     setPlaybackRate: mocks.setPlaybackRate,
     setQuality: vi.fn(),
     setVolume: vi.fn(),
@@ -49,6 +50,7 @@ describe('VideoPlayer transport', () => {
     expect(screen.getByRole('button', { name: 'Show elapsed time' })).toHaveTextContent('−0:40')
     fireEvent.click(counter)
     expect(counter).toHaveTextContent('0:08')
+    expect(mocks.seek).not.toHaveBeenCalled()
   })
 
   it('distinguishes tapping Space from holding it and restores the previous speed and pause state', () => {

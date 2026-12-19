@@ -663,6 +663,7 @@ export function CommentInput({
           }}
         >
           <div
+            data-range={(rangeActive && timecodeAttached) || undefined}
             className={cn(
               "composer-text flex flex-col rounded-sm",
               dragOver && "outline-dashed outline-1 outline-text-secondary bg-bg-hover",
@@ -838,7 +839,7 @@ export function CommentInput({
         ) : (
           /* ─── Default toolbar (Frame.io style) ─── */
           <div className="composer-default flex flex-wrap items-center justify-between gap-y-1">
-            <div data-note-tools className="flex items-center gap-1">
+            <div data-note-tools className="flex items-center gap-1" onMouseDown={e => e.preventDefault()}>
               {/* Timecode attach toggle — for video/audio */}
               {hasTimecode && (
                 <button
@@ -860,6 +861,22 @@ export function CommentInput({
                 </button>
               )}
 
+              {hasTimecode && !rangeActive && (
+                <button
+                  type="button"
+                  className="review-phone h-9 px-2 text-xs font-medium text-text-secondary"
+                  aria-label="Start time range"
+                  onClick={() => {
+                    pauseVideo();
+                    setTimecodeAttached(true);
+                    setRangeStart(useReviewStore.getState().playheadTime);
+                    textareaRef.current?.blur();
+                  }}
+                >
+                  Range
+                </button>
+              )}
+
               {/* Draw annotation — hidden for audio */}
               {canAnnotate && (
                 <button
@@ -869,7 +886,10 @@ export function CommentInput({
                       ? "text-text-primary bg-bg-hover"
                       : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                   )}
-                  onClick={() => toggleDrawingMode()}
+                  onClick={() => {
+                    textareaRef.current?.blur();
+                    toggleDrawingMode();
+                  }}
                   title="Draw annotation"
                 >
                   <Pencil className="h-4 w-4" />
@@ -937,6 +957,7 @@ export function CommentInput({
               {!visibilityLocked && (
                 <div className="composer-visibility relative" ref={visRef}>
                   <button
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => setVisDropdownOpen((p) => !p)}
                     className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-[12px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
                     data-visibility title="Who can see this note"

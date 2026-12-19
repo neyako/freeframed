@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { MessageCircle } from 'lucide-react'
 import { useReviewStore } from '@/stores/review-store'
@@ -9,7 +9,7 @@ import styles from './review-workspace.module.css'
 interface WorkspaceProps {
   children: ReactNode
   summary?: ReactNode
-  discussion?: (close: () => void) => ReactNode
+  discussion?: (close?: () => void) => ReactNode
   composer?: ReactNode
   count: number
 }
@@ -58,7 +58,17 @@ export function ReviewWorkspace({ children, summary, discussion, composer, count
   const label = count ? 'Comments' : 'Add a comment'
   const preview = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
+  const focusedAtClose = useRef<Element | null>(null)
   const drag = useRef<{ id: number; axis: 'clientX' | 'clientY'; start: number } | null>(null)
+
+  useEffect(() => {
+    const focused = panel.current?.querySelector('[data-comment-id][data-focused]') ?? null
+    if (!visible) {
+      focusedAtClose.current = focused
+    } else if (focused && focused !== focusedAtClose.current) {
+      focused.scrollIntoView({ block: 'center' })
+    }
+  }, [visible])
 
   function showComments(next: boolean) {
     const el = panel.current
@@ -120,7 +130,7 @@ export function ReviewWorkspace({ children, summary, discussion, composer, count
       </div>
       {discussion && (
         <aside ref={panel} aria-label="Discussion" hidden={!visible} className={styles.discussion} {...swipe}>
-          <div className={styles.threads}>{discussion(() => showComments(false))}</div>
+          <div className={styles.threads}>{discussion(drawing ? undefined : () => showComments(false))}</div>
           {composer}
         </aside>
       )}

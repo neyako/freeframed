@@ -19,6 +19,7 @@ export type SegmentOption<T extends string = string> = {
   badge?: ReactNode;
   disabled?: boolean;
   ariaLabel?: string;
+  id?: string;
   controls?: string;
 };
 
@@ -309,6 +310,7 @@ export function SegmentedControl<T extends string = string>({
             return (
               <button
                 key={String(o.value)}
+                id={o.id}
                 type="button"
                 className="ui-segc__opt"
                 role={isTabs ? "tab" : "radio"}

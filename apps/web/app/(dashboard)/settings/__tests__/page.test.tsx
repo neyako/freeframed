@@ -71,7 +71,9 @@ describe('SettingsPage', () => {
     mocks.post.mockResolvedValue({ ...editor, status: 'deactivated' })
     renderPage()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Workspace' }))
+    const tab = screen.getByRole('tab', { name: 'Workspace' })
+    fireEvent.click(tab)
+    expect(screen.getByRole('tabpanel', { name: 'Workspace' })).toHaveAttribute('id', tab.getAttribute('aria-controls'))
     fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }))
     expect(mocks.post).not.toHaveBeenCalled()
     expect(screen.getByText('Deactivate Minh?')).toBeInTheDocument()

@@ -89,10 +89,10 @@ describe("CommentInput range comments", () => {
     );
   });
 
-  it("submits range when in-point set then playhead scrubbed forward", async () => {
+  it("submits a cut after starting a range with the phone control and scrubbing forward", async () => {
     const onSubmit = setup();
     setPlayhead(12);
-    fireEvent.click(screen.getByTitle("Set range start (I)"));
+    fireEvent.click(screen.getByRole("button", { name: "Start time range" }));
     setPlayhead(18);
     await typeAndSend("cut this section");
     await waitFor(() =>

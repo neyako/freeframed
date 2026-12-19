@@ -532,7 +532,7 @@ function CommentItem({
       )}
       <div className={cn("min-w-0", depth > 0 && "py-2")}>
         <div className="relative flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-          <div className="flex min-w-0 flex-[1_1_108px] items-center gap-2">
+          <div className="flex min-w-0 flex-[1_1_92px] items-center gap-2">
             <ThreadAuthor name={authorName} src={avatarUrl} own={isOwn} createdAt={comment.created_at} />
           </div>
           {comment.annotation && (
@@ -561,7 +561,7 @@ function CommentItem({
           )}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {canReact && (
-              <div className={cn("review-desktop absolute pointer-coarse:static group-hover/comment:static focus-within:static opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 transition-opacity", touchActions)}>
+              <div className={cn("review-desktop opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 transition-opacity", touchActions)}>
                 <button
                   className="h-[26px] w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
                   onClick={() => setShowEmojiPicker((p) => !p)}
