@@ -432,13 +432,13 @@ export function VideoPlayer({
             onClick={() => setRemaining(value => !value)}
             aria-label={switchTime}
             title={switchTime}
-            className="video-counter"
+            className="video-counter font-mono"
           >
             <span className="counter-value" key={remaining ? "remaining" : "elapsed"}>
               {remaining && "−"}
               <span className={shareToken || editCuts ? undefined : "review-phone"}>{formatTime(remaining ? Math.ceil(time) : time)}</span>
               {!shareToken && !editCuts && (
-                <span className="review-desktop font-mono"><Timecode value={displayTime(remaining && timeFormat === "standard" ? Math.ceil(time) : time)} /></span>
+                <span className="review-desktop"><Timecode value={displayTime(remaining && timeFormat === "standard" ? Math.ceil(time) : time)} /></span>
               )}
             </span>
           </button>
@@ -504,25 +504,6 @@ export function VideoPlayer({
             onClick={toggleMute}
           />
           {!shareToken && <IconButton icon={<Repeat />} label="Loop" pressed={loop} onClick={() => setLoop(p => !p)} />}
-          {cuts.length > 0 && (
-            <div className="hidden md:flex rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
-              {([false, true] as const).map((edit) => (
-                <button
-                  key={String(edit)}
-                  onClick={() => setEditView(edit)}
-                  aria-pressed={editView === edit}
-                  title={edit ? "Play it as cut" : "Original timeline"}
-                  className={cn(
-                    "px-2.5 py-1 transition-colors",
-                    editView === edit ? "bg-bg-elevated text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                  )}
-                >
-                  {edit ? "Cut" : "Original"}
-                </button>
-              ))}
-            </div>
-          )}
-
           {/* Download (only when caller grants permission) */}
           {onDownload && (
             <button
@@ -533,8 +514,25 @@ export function VideoPlayer({
               <Download className="h-4 w-4" />
             </button>
           )}
-
         </div>
+        {cuts.length > 0 && (
+          <div className="hidden md:flex rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
+            {([false, true] as const).map((edit) => (
+              <button
+                key={String(edit)}
+                onClick={() => setEditView(edit)}
+                aria-pressed={editView === edit}
+                title={edit ? "Play it as cut" : "Original timeline"}
+                className={cn(
+                  "px-2.5 py-1 transition-colors",
+                  editView === edit ? "bg-bg-elevated text-text-primary" : "text-text-tertiary hover:text-text-primary",
+                )}
+              >
+                {edit ? "Cut" : "Original"}
+              </button>
+            ))}
+          </div>
+        )}
         {qualityLevels.length > 1 ? (
           <Dialog.Root open={qualityOpen} onOpenChange={setQualityOpen}>
             <Dialog.Trigger asChild>

@@ -11,6 +11,10 @@ export function useAutoGrow(
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    if (!value) {
+      el.style.removeProperty("height");
+      return;
+    }
     el.style.height = "auto";
     // scrollHeight leaves out the border; border-box height needs it back
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;

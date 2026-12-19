@@ -356,7 +356,7 @@ function GuestIdentityPrompt({ onSave, onCancel }: { onSave: (name: string, emai
             />
             <div className="col-span-full flex justify-end gap-2 pt-1">
               <Button type="button" variant="ghost" size="lg" onClick={onCancel}>Cancel</Button>
-              <Button type="submit" size="lg" disabled={!name.trim() || !email.trim()}>Post</Button>
+              <Button type="submit" size="lg" className="disabled:bg-bg-hover disabled:text-text-tertiary disabled:opacity-100" disabled={!name.trim() || !email.trim()}>Post</Button>
             </div>
           </form>
         </Dialog.Content>

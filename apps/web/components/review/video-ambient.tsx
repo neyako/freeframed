@@ -14,7 +14,15 @@ export function VideoAmbient({ videoRef }: { videoRef: RefObject<HTMLVideoElemen
     const sample = () => {
       if (document.hidden || reduced?.matches || video.readyState < 2) return;
       const context = canvas.getContext("2d");
-      context?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      if (!context) return;
+      if (typeof context.filter === "string") {
+        canvas.dataset.filtered = "";
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.filter = "blur(5px) saturate(1.35)";
+        context.drawImage(video, 24, 16, 96, 64);
+      } else {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      }
       lastSample = performance.now();
     };
 
@@ -35,5 +43,5 @@ export function VideoAmbient({ videoRef }: { videoRef: RefObject<HTMLVideoElemen
     };
   }, [videoRef]);
 
-  return <canvas ref={canvasRef} aria-hidden width={24} height={16} className="video-ambient" />;
+  return <canvas ref={canvasRef} aria-hidden width={144} height={96} className="video-ambient" />;
 }
