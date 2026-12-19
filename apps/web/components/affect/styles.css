@@ -463,5 +463,6 @@
   line-height: 21px;
   overflow-wrap: anywhere;
   white-space: pre-line;
+  text-wrap: pretty;
   text-align: start;
 }

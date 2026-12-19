@@ -563,7 +563,7 @@ function CommentItem({
             {canReact && (
               <div className={cn("review-desktop absolute pointer-coarse:static group-hover/comment:static focus-within:static opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 transition-opacity", touchActions)}>
                 <button
-                  className="h-7 w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
+                  className="h-[26px] w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
                   onClick={() => setShowEmojiPicker((p) => !p)}
                   title="Add reaction"
                 >

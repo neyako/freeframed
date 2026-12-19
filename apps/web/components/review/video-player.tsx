@@ -516,7 +516,7 @@ export function VideoPlayer({
           )}
         </div>
         {cuts.length > 0 && (
-          <div className="hidden md:flex rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
+          <div className="timeline-choice flex rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
             {([false, true] as const).map((edit) => (
               <button
                 key={String(edit)}
@@ -529,6 +529,7 @@ export function VideoPlayer({
                 )}
               >
                 {edit ? "Cut" : "Original"}
+                <span className="ml-1 tabular-nums md:hidden">{formatTime(edit ? toEditTime(duration, cuts) : duration)}</span>
               </button>
             ))}
           </div>

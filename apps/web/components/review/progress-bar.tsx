@@ -215,7 +215,7 @@ const CommentMarker = React.memo(function CommentMarker({
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation)
   const seekTo = useReviewStore((s) => s.seekTo)
   const formatPosition = useFormatPosition()
-  const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number } | null>(null)
+  const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number; arrow: number } | null>(null)
 
   // Recalculate tooltip position when hovered to avoid viewport clipping
   useEffect(() => {
@@ -225,10 +225,12 @@ const CommentMarker = React.memo(function CommentMarker({
     }
     const rect = markerRef.current.getBoundingClientRect()
     const tooltipWidth = 240
-    let left = rect.left + rect.width / 2 - tooltipWidth / 2
-    if (left < 8) left = 8
-    if (left + tooltipWidth > window.innerWidth - 8) left = window.innerWidth - 8 - tooltipWidth
-    setTooltipPos({ left, top: rect.top - 8 })
+    const center = rect.left + rect.width / 2
+    const bar = markerRef.current.closest('.review-transport')?.getBoundingClientRect()
+    const inset = bar && bar.width >= tooltipWidth ? bar.left : 8
+    const right = bar && bar.width >= tooltipWidth ? bar.right : window.innerWidth - 8
+    const left = Math.max(inset, Math.min(center - tooltipWidth / 2, right - tooltipWidth))
+    setTooltipPos({ left, top: (bar?.top ?? rect.top) - 6, arrow: center - left })
   }, [isHovered])
 
   const handleClick = useCallback(() => {
@@ -313,7 +315,7 @@ const CommentMarker = React.memo(function CommentMarker({
             </p>
           </div>
           {/* Arrow */}
-          <div className="flex justify-center">
+          <div className="flex" style={{ paddingLeft: tooltipPos.arrow - 4 }}>
             <div className="w-2 h-2 bg-bg-elevated border-b border-r border-border rotate-45 -mt-1" />
           </div>
         </div>,
