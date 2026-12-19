@@ -3,8 +3,6 @@
 import * as React from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import {
-  Play,
-  Pause,
   Volume2,
   VolumeX,
   Repeat,
@@ -15,6 +13,7 @@ import { cn, formatTime, formatTimecode, formatFrames } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { useReviewStore, type TimeFormat } from '@/stores/review-store'
 import { useReview } from '@/components/review/review-provider'
+import { PlaybackIcon } from './playback-icon'
 import { ProgressBar } from './progress-bar'
 import type { Asset, AssetVersion, Comment } from '@/types'
 
@@ -308,10 +307,7 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
             className="flex h-7 w-7 items-center justify-center rounded text-text-primary hover:bg-bg-hover transition-[background-color,transform] active:scale-90 disabled:opacity-40"
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
           >
-            <span className="t-icon-swap" data-state={isPlaying ? 'b' : 'a'}>
-              <Play className="t-icon h-4 w-4" data-icon="a" />
-              <Pause className="t-icon h-4 w-4" data-icon="b" />
-            </span>
+            <PlaybackIcon playing={isPlaying} />
           </button>
 
           <button

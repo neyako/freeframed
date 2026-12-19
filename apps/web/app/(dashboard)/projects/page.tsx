@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import * as Dialog from "@radix-ui/react-dialog";
 import Link from "next/link";
-import { Plus, LayoutGrid, List, FolderOpen, X, Inbox } from "lucide-react";
+import { Plus, FolderOpen, X } from "lucide-react";
 import { cn, formatBytes } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Segmented } from "@/components/ui/segmented";
+import { ViewSwitcher } from "@/components/affect/view-switcher";
 import {
   dialogCloseClass,
   dialogContentClass,
@@ -20,7 +20,6 @@ import {
 import { ProjectCard } from "@/components/projects/project-card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useAuthStore } from "@/stores/auth-store";
-import { useHomeModeStore } from "@/stores/home-mode-store";
 import { useSearchParams } from "next/navigation";
 import { usePageTitle } from "@/hooks/use-page-title";
 import type { Project } from "@/types";
@@ -57,7 +56,7 @@ function ProjectListRow({
       className="flex h-11 items-center gap-3 px-2 text-[13px] transition-colors duration-100 hover:bg-bg-hover"
     >
       <FolderOpen className="h-[15px] w-[15px] shrink-0 text-text-tertiary" />
-      <span className="min-w-0 flex-1 truncate text-text-primary">{project.name}</span>
+      <span style={{ viewTransitionName: `project-${project.id}` }} className="min-w-0 flex-1 truncate text-text-primary">{project.name}</span>
       <span className="hidden tabular-nums text-[12px] text-text-tertiary sm:inline">
         {projectMeta(project, showRole)}
       </span>
@@ -102,7 +101,7 @@ function ProjectSection({
       )}
 
       {viewMode === "grid" ? (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">
+        <div className="media-grid">
           {projects.map((project) => (
             <ProjectCard
               key={project.id}
@@ -136,8 +135,6 @@ export default function ProjectsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
-  const homeMode = useHomeModeStore((s) => s.mode);
-  const setHomeMode = useHomeModeStore((s) => s.setMode);
   const [viewMode, setViewMode] = React.useState<ViewMode>("grid");
   const [dialogOpen, setDialogOpen] = React.useState(false);
 
@@ -205,38 +202,12 @@ export default function ProjectsPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-6 px-4 pb-16 pt-6 sm:px-6">
+    <div className="workspace-body space-y-6">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-display text-text-primary">Projects</h1>
 
         <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="hidden sm:inline-flex"
-            onClick={() => {
-              setHomeMode("review");
-              router.push("/");
-            }}
-            title={
-              homeMode === "projects"
-                ? "Switch your home screen back to the review feed"
-                : "Open the review feed"
-            }
-          >
-            <Inbox />
-            Review
-          </Button>
-          <Segmented
-            options={[
-              { value: "grid", label: "Grid view", icon: <LayoutGrid className="h-[15px] w-[15px]" /> },
-              { value: "list", label: "List view", icon: <List className="h-[15px] w-[15px]" /> },
-            ] as const}
-            value={viewMode}
-            onChange={setViewMode}
-            optionClassName="px-1.5"
-          />
+          <ViewSwitcher value={viewMode} onChange={setViewMode} />
 
           <Dialog.Root
             open={dialogOpen}

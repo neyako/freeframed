@@ -1,9 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { VideoPlayer } from '../video-player'
 
-const mocks = vi.hoisted(() => ({ togglePlay: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  togglePlay: vi.fn(),
+  play: vi.fn(),
+  pause: vi.fn(),
+  setPlaybackRate: vi.fn(),
+}))
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(() => new Promise(() => {})) } }))
 vi.mock('../review-provider', () => ({ useReview: () => ({ registerPauseHandler: vi.fn() }) }))
@@ -11,8 +16,8 @@ vi.mock('@/hooks/use-video-player', () => ({
   useVideoPlayer: () => ({
     videoRef: { current: null },
     isPlaying: false,
-    currentTime: 0,
-    duration: 0,
+    currentTime: 8,
+    duration: 48,
     buffered: 0,
     volume: 1,
     isMuted: false,
@@ -23,10 +28,11 @@ vi.mock('@/hooks/use-video-player', () => ({
     isLoading: false,
     isFullscreen: false,
     error: null,
-    pause: vi.fn(),
+    play: mocks.play,
+    pause: mocks.pause,
     togglePlay: mocks.togglePlay,
     seek: vi.fn(),
-    setPlaybackRate: vi.fn(),
+    setPlaybackRate: mocks.setPlaybackRate,
     setQuality: vi.fn(),
     setVolume: vi.fn(),
     toggleMute: vi.fn(),
@@ -35,6 +41,39 @@ vi.mock('@/hooks/use-video-player', () => ({
 }))
 
 describe('VideoPlayer transport', () => {
+  it('switches the counter between elapsed and remaining time without seeking', () => {
+    render(<VideoPlayer assetId="a1" />)
+    const counter = screen.getByRole('button', { name: 'Show remaining time' })
+    expect(counter).toHaveTextContent('0:08')
+    fireEvent.click(counter)
+    expect(screen.getByRole('button', { name: 'Show elapsed time' })).toHaveTextContent('−0:40')
+    fireEvent.click(counter)
+    expect(counter).toHaveTextContent('0:08')
+  })
+
+  it('distinguishes tapping Space from holding it and restores the previous speed and pause state', () => {
+    vi.useFakeTimers()
+    try {
+      const { container } = render(<VideoPlayer assetId="a1" />)
+      container.querySelector('video')!.playbackRate = 1.5
+      fireEvent.keyDown(window, { code: 'Space' })
+      fireEvent.keyUp(window, { code: 'Space' })
+      expect(mocks.togglePlay).toHaveBeenCalledOnce()
+
+      fireEvent.keyDown(window, { code: 'Space' })
+      fireEvent.keyDown(window, { code: 'Space', repeat: true })
+      act(() => vi.advanceTimersByTime(500))
+      expect(mocks.setPlaybackRate).toHaveBeenCalledWith(2)
+      expect(mocks.play).toHaveBeenCalledOnce()
+      fireEvent.keyUp(window, { code: 'Space' })
+      expect(mocks.setPlaybackRate).toHaveBeenLastCalledWith(1.5)
+      expect(mocks.pause).toHaveBeenCalledOnce()
+      expect(mocks.togglePlay).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a mouse click on Play leaves focus in neither the comment box nor the button', () => {
     render(<VideoPlayer assetId="a1" />)
     const box = document.createElement('textarea')

@@ -456,6 +456,7 @@ export function ProgressBar({
     // landing beside the thin track would otherwise pan the page instead.
     <div
       className={cn('relative flex flex-col w-full group/progress py-1 cursor-pointer touch-none', className)}
+      data-scrubbing={isDragging || undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -465,7 +466,7 @@ export function ProgressBar({
       {/* Track area */}
       <div
         ref={trackRef}
-        className="relative w-full h-1.5 group-hover/progress:h-2 bg-border rounded-full before:absolute before:-inset-y-3 before:content-['']"
+        data-track className="relative w-full h-1.5 group-hover/progress:h-2 bg-border rounded-full before:absolute before:-inset-y-3 before:content-['']"
       >
         {/* Buffered range */}
         <div
@@ -536,7 +537,7 @@ export function ProgressBar({
 
         {/* Playhead thumb */}
         <div
-          className="absolute top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-[1px] bg-accent pointer-events-none z-10"
+          data-playhead className="absolute top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-[1px] bg-accent pointer-events-none z-10"
           style={{ left: `${playPercent}%`, transform: 'translateX(-50%) translateY(-50%)' }}
         />
       </div>
@@ -544,7 +545,7 @@ export function ProgressBar({
       {/* Comment markers row: one tick per note under the bar; the hovered
           one comes to the front. */}
       {pointMarkers.length > 0 && (
-        <div className="relative w-full h-5 mt-1">
+        <div data-markers className="relative w-full h-5 mt-1">
           {pointMarkers.map((c) => {
             const authorName = c.author?.name ?? c.guest_author?.name ?? 'Unknown'
             return (

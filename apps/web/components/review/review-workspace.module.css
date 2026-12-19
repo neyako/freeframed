@@ -1,0 +1,146 @@
+.workspace {
+  position: relative;
+  overflow: clip;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 20px;
+  padding: 6px 22px max(18px, env(safe-area-inset-bottom));
+}
+
+.preview, .discussion, .threads {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.preview, .threads { flex: 1; }
+.preview { justify-content: center; }
+
+.discussion {
+  --panel-radius: 24px;
+  --panel-padding: 7px;
+  --panel-border: 1px;
+  --card-radius: calc(var(--panel-radius) - var(--panel-padding) - var(--panel-border));
+  width: clamp(336px, 28vw, 410px);
+  border-radius: var(--panel-radius);
+  background: var(--bg-secondary);
+  border: var(--panel-border) solid var(--border-secondary);
+}
+
+.discussion[hidden] { display: none; }
+
+.reopen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+@media (min-width: 768px) {
+  .reopen {
+    position: absolute;
+    top: 20px;
+    right: 36px;
+    z-index: 20;
+  }
+}
+
+@media (max-width: 960px) {
+  .workspace { gap: 10px; padding-inline: 10px; }
+}
+
+@media (max-width: 767px), (max-width: 960px) and (max-height: 520px) {
+  .workspace {
+    flex-direction: column;
+    gap: 0;
+    padding: 0 12px max(10px, env(safe-area-inset-bottom));
+  }
+
+  .discussion {
+    --card-radius: var(--radius-xl);
+    --panel-padding: 0px;
+    flex: 1 0 min(210px, 44%);
+    width: 100%;
+    border: 0;
+    border-top: 1px solid var(--border-secondary);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .workspace[data-open=true] .preview { flex: 0 1 49%; }
+  .workspace[data-open=true] .preview:has(video) { flex-basis: calc((100vw - 24px) * 0.5625 + 48px); }
+  .workspace[data-open=true] .preview:has(video[data-portrait]) { flex-basis: 60%; }
+  .workspace[data-drawing=true][data-open=true] .preview { flex: 1; }
+  .workspace[data-drawing=true] .discussion { flex: none; }
+  .workspace[data-drawing=true] .threads { display: none; }
+  .reopen { position: static; width: 100%; flex-shrink: 0; }
+}
+
+@media (min-width: 560px) and (max-width: 960px) and (max-height: 520px) {
+  .workspace[data-open=true] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(46%, 340px);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .discussion { border: 0; }
+  .workspace[data-drawing=true] .discussion { justify-content: end; }
+}
+
+.discussion :global(.discussion-heading), .reopen {
+  touch-action: pan-x pinch-zoom;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .preview { animation: reveal var(--motion-enter); }
+
+  .discussion, .reopen {
+    --away: 22px 0;
+    transition: translate var(--motion-enter), opacity var(--motion-enter);
+    transition-property: translate, opacity, display;
+    transition-behavior: allow-discrete;
+  }
+
+  .discussion[hidden] {
+    position: absolute;
+    pointer-events: none;
+    top: var(--panel-top);
+    left: var(--panel-left);
+    width: var(--panel-width);
+    height: var(--panel-height);
+    opacity: 0;
+    translate: var(--away);
+    transition-duration: 140ms;
+  }
+
+  .discussion[data-pulling], .reopen[data-pulling] {
+    translate: 0 var(--pull);
+    transition: none;
+  }
+
+  @starting-style {
+    .discussion:not([hidden]), .reopen {
+      opacity: 0;
+      translate: var(--away);
+    }
+  }
+
+  @media (max-width: 767px), (max-width: 960px) and (max-height: 520px) {
+    .discussion, .reopen { --away: 0 36px; }
+    .discussion[hidden] { translate: 0 110px; }
+  }
+}
+
+@keyframes reveal {
+  from { opacity: 0; }
+}

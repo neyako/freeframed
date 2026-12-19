@@ -1,0 +1,166 @@
+:root {
+  --motion-ease: cubic-bezier(.22, 1, .36, 1);
+  --motion-enter: 240ms var(--motion-ease);
+  --motion-exit: 140ms cubic-bezier(.4, 0, 1, 1);
+  --icon-swap-dur: 200ms;
+  --icon-swap-blur: 2px;
+  --icon-swap-start-scale: .45;
+  --icon-swap-ease: ease-in-out;
+}
+
+.t-icon-swap {
+  position: relative;
+  display: inline-grid;
+}
+.t-icon-swap .t-icon {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--icon-swap-dur) var(--icon-swap-ease),
+    filter var(--icon-swap-dur) var(--icon-swap-ease),
+    transform var(--icon-swap-dur) var(--icon-swap-ease);
+}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="a"],
+.t-icon-swap[data-state="b"] .t-icon[data-icon="b"] {
+  opacity: 1;
+  filter: blur(0);
+  transform: scale(1);
+}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="b"],
+.t-icon-swap[data-state="b"] .t-icon[data-icon="a"] {
+  opacity: 0;
+  filter: blur(var(--icon-swap-blur));
+  transform: scale(var(--icon-swap-start-scale));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-icon-swap .t-icon { transition: none !important; }
+}
+
+.ui-icbc .t-icon {
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.playback-icon {
+  position: relative;
+  display: block;
+  width: var(--icon, 16px);
+  height: var(--icon, 16px);
+}
+
+.playback-icon::before, .playback-icon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  transition: clip-path var(--motion-enter);
+}
+
+.playback-icon::before { clip-path: polygon(16% 5%, 56% 28%, 56% 72%, 16% 95%); }
+.playback-icon::after { clip-path: polygon(52% 26%, 94% 50%, 94% 50%, 52% 74%); }
+.playback-icon[data-playing=true]::before { clip-path: polygon(15% 8%, 40% 8%, 40% 92%, 15% 92%); }
+.playback-icon[data-playing=true]::after { clip-path: polygon(60% 8%, 85% 8%, 85% 92%, 60% 92%); }
+
+.mobile-nav::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 25%;
+  height: 2px;
+  background: linear-gradient(var(--accent), var(--accent)) center / 16px 100% no-repeat;
+  transition: translate var(--motion-enter), opacity 140ms;
+  opacity: 0;
+}
+
+.mobile-nav:has([aria-current])::before { opacity: 1; }
+.mobile-nav:has(a[aria-current])::before { translate: 100% 0; }
+
+[data-radix-popper-content-wrapper] > * {
+  transform-origin: var(--radix-popper-transform-origin);
+}
+
+.reply-chevron { transition: rotate var(--motion-enter); }
+[aria-expanded=true] .reply-chevron { rotate: 90deg; }
+
+@keyframes page-enter {
+  from { opacity: 0; translate: 0 8px; }
+}
+
+@keyframes icon-enter {
+  from { scale: .76; }
+  65% { scale: 1.08; }
+}
+
+@keyframes check-draw {
+  from { stroke-dashoffset: 26; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-body, .ff-page, .auth-page > *, .settings-page > :not(.ui-segc) {
+    animation: page-enter var(--motion-enter);
+  }
+
+  .review-header { animation: ff-fade-in var(--motion-enter); }
+
+  ::view-transition-group(*) {
+    animation-duration: 280ms;
+    animation-timing-function: var(--motion-ease);
+  }
+
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 160ms; }
+
+  .discussion-list { scroll-behavior: smooth; }
+
+  .counter-value {
+    display: inline-block;
+    animation: page-enter 180ms var(--motion-ease);
+  }
+
+  :is(.workspace-link, .mobile-nav > *)[aria-current] svg,
+  .ui-segc__opt[data-active] .ui-segc__icon,
+  .ui-icbc[aria-pressed=true] .ui-icbc__icon,
+  .note-reply[aria-expanded=true] .ui-icbc__icon {
+    animation: icon-enter var(--motion-enter);
+  }
+
+  :is(button, [role=menuitem]) svg.lucide-check path {
+    stroke-dasharray: 26;
+    animation: check-draw var(--motion-enter);
+  }
+
+  :is(.ff-button, .workspace-link, .mobile-nav > *, .video-resolution, .video-counter, .quality-options button) {
+    transition-property: color, background-color, border-color, opacity, scale;
+    transition-duration: 160ms;
+    transition-timing-function: var(--motion-ease);
+  }
+
+  :where(.ff-button, .workspace-link, .mobile-nav > *, button.video-resolution, .video-counter, .quality-options button):not(:disabled):active {
+    scale: .96;
+    transition-duration: 70ms;
+  }
+
+  [data-drop-zone] > .ff-button:active { scale: none; }
+  [data-drop-zone] > .ff-button:active svg { translate: 0 1px; }
+  [data-drop-zone] svg, .note-reply svg, .composer-send svg { transition: translate var(--motion-enter); }
+  [data-drop-zone][data-drag=video] svg { translate: 0 -3px; }
+  [data-drop-zone] ~ *, .discussion-note [data-comment-id], .review-composer [data-note-tools] {
+    animation: page-enter var(--motion-enter);
+  }
+
+  .video-timeline [data-playhead], .video-timeline [data-comment-marker] span {
+    transition: scale var(--motion-enter);
+  }
+
+  .video-timeline[data-scrubbing] [data-playhead] { scale: 1.45; }
+
+  @media (hover: hover) {
+    .media-preview > :is(img, div:first-child) { transition: scale 350ms var(--motion-ease); }
+    a:hover .media-preview > :is(img, div:first-child) { scale: 1.035; }
+    a:active .media-preview > :is(img, div:first-child) { scale: 1.01; }
+    .video-timeline [data-comment-marker]:hover span { scale: 1.65; }
+    .note-reply:hover svg { translate: -2px 0; }
+    .composer-send button:enabled:hover svg { translate: 1px -1px; }
+    [data-drop-zone]:hover svg { translate: 0 -2px; }
+  }
+}

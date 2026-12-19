@@ -130,7 +130,7 @@ function ErrorState({ expired }: ErrorStateProps) {
 function GateScreen({ title, note, children }: { title: string; note?: string; children?: React.ReactNode }) {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-bg-primary px-4">
-      <div className="w-full max-w-[320px]">
+      <div className="ff-page w-full max-w-[320px]">
         <Wordmark className="text-[14px]" />
         <h1 className="mt-8 text-[20px] font-semibold tracking-[-0.015em] text-text-primary">{title}</h1>
         {note && <p className="mt-1.5 text-[13px] text-text-secondary">{note}</p>}

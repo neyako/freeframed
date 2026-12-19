@@ -3,16 +3,15 @@
 import * as React from "react";
 import useSWRInfinite from "swr/infinite";
 import Link from "next/link";
-import { Film, LayoutGrid, Trash2 } from "lucide-react";
+import { Film, MessageSquare, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { mediaAspect } from "@/lib/aspect";
+import { ViewSwitcher } from "@/components/affect/view-switcher";
 import { useHomeModeStore } from "@/stores/home-mode-store";
 import { useRouter } from "next/navigation";
 import { useMounted } from "@/hooks/use-mounted";
-import { formatAgo } from "@/lib/utils";
+import { cn, formatAgo } from "@/lib/utils";
 import { MediaBadges } from "@/components/projects/asset-card";
 import { QuickShare } from "@/components/dashboard/quick-share";
-import { StorageMeter } from "@/components/dashboard/storage-meter";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -20,11 +19,12 @@ import type { AssetResponse } from "@/types";
 
 
 interface AssetCardProps {
+  list: boolean;
   asset: AssetResponse;
   onDelete: (asset: AssetResponse) => Promise<void>;
 }
 
-function AssetCard({ asset, onDelete }: AssetCardProps) {
+function AssetCard({ asset, onDelete, list }: AssetCardProps) {
   const mounted = useMounted();
   const [imgError, setImgError] = React.useState(false);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -54,15 +54,14 @@ function AssetCard({ asset, onDelete }: AssetCardProps) {
     }
   }
 
-  const aspect = mediaAspect(asset);
+  const open = asset.open_comment_count ?? 0;
   return (
-    // Justified row item: as wide as the media's shape needs at ROW_HEIGHT
-    <div className="group relative min-w-0 max-sm:!grow-0 max-sm:!basis-[calc(50%-6px)]" style={{ flexGrow: aspect, flexBasis: Math.max(aspect * ROW_HEIGHT, 160) }}>
-      <Link href={`/projects/${asset.project_id}/assets/${asset.id}`} className="block">
-        <div
-          className="relative flex w-full items-center justify-center overflow-hidden rounded-sm border border-border bg-bg-tertiary text-text-tertiary transition-colors duration-100 group-hover:border-border-strong max-sm:![aspect-ratio:4/5]"
-          style={{ aspectRatio: aspect }}
-        >
+    <div className={cn("group relative min-w-0", list && "border-b border-border-secondary py-3")}>
+      <Link href={`/projects/${asset.project_id}/assets/${asset.id}`} className={cn("block", list && "flex items-center gap-4 pr-10")}>
+        <div style={{ viewTransitionName: `asset-${asset.id}` }} className={cn(
+          "media-preview relative flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-bg-tertiary text-text-tertiary",
+          list ? "w-[88px] shrink-0 rounded-md" : "w-full",
+        )}>
           {asset.thumbnail_url && !imgError ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -75,17 +74,23 @@ function AssetCard({ asset, onDelete }: AssetCardProps) {
           ) : (
             <Film className="h-[15px] w-[15px]" />
           )}
-          <MediaBadges asset={asset} />
+          {!list && <MediaBadges asset={asset} openNotes={0} />}
         </div>
-        <p className="mt-1.5 truncate text-[13.5px] text-text-primary">{asset.name}</p>
-        <p className="tabular-nums text-[11.5px] tabular-nums text-text-tertiary">
-          {mounted ? [asset.latest_version && asset.latest_version.version_number > 1 ? `v${asset.latest_version.version_number}` : null, asset.open_comment_count ? `${asset.open_comment_count} open` : null, formatAgo(asset.updated_at)].filter(Boolean).join(" · ") : "\u00a0"}
-        </p>
+        <div className={cn("min-w-0 flex-1", !list && "pt-2.5")}>
+          <p className="truncate text-sm font-medium tracking-[-0.015em] text-text-primary">{asset.name}</p>
+          <div className="mt-1 flex items-center gap-2 text-xs tabular-nums text-text-tertiary">
+            {asset.latest_version && <span>v{asset.latest_version.version_number} ·</span>}
+            <span>{mounted && formatAgo(asset.updated_at)}</span>
+            {open > 0 && <span className="ml-auto flex items-center gap-1 text-text-secondary" title={`${open} open comments`}>
+              <MessageSquare size={13} /> {open}
+            </span>}
+          </div>
+        </div>
       </Link>
       <button
         type="button"
         onClick={handleDeleteClick}
-        className="pointer-events-none absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-md bg-black/70 text-text-secondary opacity-0 transition-colors duration-100 hover:text-accent group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-text-primary/60"
+        className={cn("absolute right-1.5 flex h-7 w-7 items-center justify-center rounded-md pointer-events-none opacity-0 hover:text-status-error group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100", list ? "top-1/2 -translate-y-1/2 text-text-secondary pointer-coarse:pointer-events-auto pointer-coarse:opacity-100" : "top-1.5 bg-black/70 text-white")}
         aria-label={`Delete ${asset.name}`}
         title={`Delete ${asset.name}`}
       >
@@ -108,7 +113,6 @@ function AssetCard({ asset, onDelete }: AssetCardProps) {
   );
 }
 
-const ROW_HEIGHT = 200;
 const PAGE_SIZE = 40;
 
 // Each page peeks one item past PAGE_SIZE: if it comes back, there is more.
@@ -140,29 +144,31 @@ function Section({
   loadingMore,
   onShowMore,
 }: SectionProps) {
+  const [view, setView] = React.useState<"grid" | "list">("grid");
   return (
-    <section className="space-y-2">
-      <h2 className="flex items-baseline gap-2 text-[13px] font-medium text-text-primary">
-        {title}
-        {assets && assets.length > 0 && (
-          <span className="tabular-nums text-[12px] font-normal text-text-tertiary">
-            {assets.length}
-            {hasMore && "+"}
-          </span>
-        )}
-      </h2>
+    <section className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="flex items-baseline gap-2 text-lg font-semibold tracking-tight text-text-primary">
+          {title}
+          {assets && assets.length > 0 && (
+            <span className="tabular-nums text-[12px] font-normal text-text-tertiary">
+              {assets.length}
+              {hasMore && "+"}
+            </span>
+          )}
+        </h2>
+        {!!assets?.length && <ViewSwitcher value={view} onChange={setView} />}
+      </div>
 
       {isLoading ? (
         <p className="text-[13px] text-text-tertiary">Loading…</p>
       ) : !assets || assets.length === 0 ? (
         <EmptyState title={emptyTitle} />
       ) : (
-        <div className="flex flex-wrap gap-x-3 gap-y-4">
+        <div className={view === "grid" ? "media-grid" : undefined}>
           {assets.map((asset) => (
-            <AssetCard key={asset.id} asset={asset} onDelete={onDelete} />
+            <AssetCard list={view === "list"} key={asset.id} asset={asset} onDelete={onDelete} />
           ))}
-          {/* Absorbs the last row's spare width so its cards keep row height */}
-          <div aria-hidden className="h-0" style={{ flexGrow: 1e6, flexBasis: 0 }} />
         </div>
       )}
 
@@ -179,7 +185,6 @@ export default function HomePage() {
   const mounted = useMounted();
   const router = useRouter();
   const homeMode = useHomeModeStore((s) => s.mode);
-  const setHomeMode = useHomeModeStore((s) => s.setMode);
 
   // Projects-style home preference: the review feed here is only one of two
   // landing modes (Appearance → Home screen). Hand the route over.
@@ -211,31 +216,15 @@ export default function HomePage() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-8 px-4 pb-16 pt-6 sm:px-6">
-      <div className="flex items-center justify-between gap-6">
-        <h1 className="text-display text-text-primary">Review</h1>
-        <div className="hidden shrink-0 items-center gap-4 sm:flex">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setHomeMode("projects")}
-            title="Make the projects grid your home screen"
-          >
-            <LayoutGrid />
-            Projects
-          </Button>
-          <StorageMeter className="w-48" />
-        </div>
-      </div>
-
+    <div className="workspace-body flex flex-col gap-8">
+      <h1 className="sr-only">Review</h1>
       <QuickShare />
 
       <Section
-        title="Awaiting approval"
+        title="In review"
         assets={recentAssets}
         isLoading={loadingRecent}
-        emptyTitle="No assets yet."
+        emptyTitle="No files waiting for review."
         onDelete={handleDeleteAsset}
         hasMore={hasMore}
         loadingMore={loadingMore}

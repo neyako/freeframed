@@ -61,6 +61,7 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('heading', { name: 'Profile' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Workspace name' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'People' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     expect(mocks.get).not.toHaveBeenCalledWith('/users/people')
   })
 
@@ -70,6 +71,7 @@ describe('SettingsPage', () => {
     mocks.post.mockResolvedValue({ ...editor, status: 'deactivated' })
     renderPage()
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Workspace' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }))
     expect(mocks.post).not.toHaveBeenCalled()
     expect(screen.getByText('Deactivate Minh?')).toBeInTheDocument()
@@ -88,6 +90,7 @@ describe('SettingsPage', () => {
     mocks.post.mockResolvedValue({ agent: { ...claude, connected_at: '2026-11-08T00:00:00Z' }, token: 'ffd_secret' })
     renderPage()
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Agents' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
 
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/agents/claude'))

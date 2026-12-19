@@ -160,6 +160,7 @@ describe("HomePage asset delete", () => {
     const serverHtml = renderToString(<HomePage />);
     const container = document.createElement("div");
     container.innerHTML = serverHtml;
+    const serverText = container.textContent;
     document.body.appendChild(container);
     const recoverableErrors: unknown[] = [];
     let root: ReturnType<typeof hydrateRoot> | undefined;
@@ -178,8 +179,8 @@ describe("HomePage asset delete", () => {
         expect(container).toHaveTextContent("18h");
       });
       expect(recoverableErrors).toHaveLength(0);
-      expect(serverHtml).not.toContain("Good morning");
-      expect(serverHtml).not.toContain("8h");
+      expect(serverText).not.toContain("Good morning");
+      expect(serverText).not.toContain("8h");
     } finally {
       await act(async () => root?.unmount());
       container.remove();

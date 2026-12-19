@@ -87,7 +87,7 @@ export function ProjectCard({
     <>
       <div className={cn('group relative', className)}>
         <Link href={`/projects/${project.id}`} className="block">
-          <div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-sm border border-border bg-bg-tertiary text-text-tertiary transition-colors duration-100 group-hover:border-border-strong">
+          <div className="media-preview flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-bg-tertiary text-text-tertiary transition-colors duration-100 group-hover:border-border-strong">
             {project.poster_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -103,8 +103,8 @@ export function ProjectCard({
               <Folder className="h-[15px] w-[15px]" />
             )}
           </div>
-          <p className="mt-1.5 truncate pr-7 text-[12.5px] text-text-primary">{project.name}</p>
-          <p className="truncate tabular-nums text-[11.5px] text-text-tertiary">{meta}</p>
+          <p style={{ viewTransitionName: `project-${project.id}` }} className="mt-2.5 truncate pr-7 text-sm font-medium text-text-primary">{project.name}</p>
+          <p className="mt-1 truncate tabular-nums text-xs text-text-tertiary">{meta}</p>
         </Link>
 
         {(isOwner || project.role === 'owner') && (

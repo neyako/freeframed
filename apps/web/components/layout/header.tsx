@@ -5,14 +5,17 @@ import { usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { Wordmark } from '@/components/shared/wordmark'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { Search, Upload, Settings, LogOut, Moon, Sun } from 'lucide-react'
+import { Search, Upload, Settings, LogOut, Moon, Sun, Folder, Clapperboard } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { useUploadStore } from '@/stores/upload-store'
 import { useThemeStore } from '@/stores/theme-store'
 import { Avatar } from '@/components/shared/avatar'
-import { buttonVariants } from '@/components/ui/button'
+import { IconButton } from '@/components/affect/icon-button'
+import { Kbd } from '@/components/affect/kbd'
+import { useHomeModeStore } from '@/stores/home-mode-store'
+import { StorageMeter } from '@/components/dashboard/storage-meter'
 import { menuContentClass, menuItemClass, menuItemDangerClass, menuSeparatorClass } from '@/components/ui/surface'
 
 interface HeaderProps {
@@ -105,23 +108,31 @@ export function Header({ onSearchOpen }: HeaderProps) {
   const urlCrumbs = buildBreadcrumbs(pathname, labels)
   const breadcrumbs = [...urlCrumbs, ...extraCrumbs.map((c) => ({ label: c.label, href: c.href ?? '' }))]
 
-  const iconButton = cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'relative w-[30px] px-0')
+  const setHome = useHomeModeStore(s => s.setMode)
 
   return (
     <>
       <header className={cn(
-        'sticky top-0 z-20 h-12 items-center justify-between gap-3 border-b border-border bg-bg-primary px-4',
+        'sticky top-0 z-20 h-14 shrink-0 items-center justify-between gap-4 bg-bg-primary px-4 lg:h-16 lg:px-7',
         isProjectLibrary ? 'hidden lg:flex' : 'flex',
       )}>
         {/* Left: logo + breadcrumbs */}
         <div className="flex min-w-0 items-center gap-2 text-[13px]">
           <Link href="/" className="flex shrink-0 items-center">
-            <Wordmark />
+            <Wordmark className="gap-2 text-[17px] tracking-[-0.04em]" />
           </Link>
 
-          <nav className="flex min-w-0 items-center gap-2">
-            {breadcrumbs.map((crumb, index) => {
-              const isLast = index === breadcrumbs.length - 1
+          <nav aria-label="Workspace" className="ml-6 hidden items-center gap-1 lg:flex">
+            <Link href="/" onClick={() => setHome('review')} aria-current={pathname === '/' ? 'page' : undefined} className="workspace-link">
+              <Clapperboard size={16} /> Review
+            </Link>
+            <Link href="/projects" aria-current={pathname.startsWith('/projects') ? 'page' : undefined} className="workspace-link">
+              <Folder size={16} /> Projects
+            </Link>
+          </nav>
+          {isProjectLibrary && <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
+            {breadcrumbs.slice(1).map((crumb, index) => {
+              const isLast = index === breadcrumbs.length - 2
               return (
                 <React.Fragment key={`${crumb.href}-${index}`}>
                   <span className="text-text-tertiary">/</span>
@@ -140,44 +151,28 @@ export function Header({ onSearchOpen }: HeaderProps) {
                 </React.Fragment>
               )
             })}
-          </nav>
+          </nav>}
         </div>
 
-        {/* Right side actions */}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-3">
           <button
             onClick={onSearchOpen}
-            className="hidden h-[30px] w-56 items-center gap-2 rounded-md border border-border-strong bg-bg-secondary px-2.5 text-[12.5px] text-text-tertiary transition-colors duration-100 hover:text-text-secondary lg:flex"
+            className="hidden h-8 items-center gap-2 rounded-md px-2 text-[13px] text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary lg:flex"
           >
-            <Search className="h-[15px] w-[15px]" />
+            <Search size={16} />
             Search
-            <kbd className="ml-auto rounded-sm border border-border-strong px-1 font-mono text-[10px] text-text-secondary">⌘K</kbd>
+            <Kbd keys={['mod', 'K']} />
           </button>
-
-          <button
-            data-popup-trigger
-            onClick={() => { setAccountOpen(false); togglePanel() }}
-            className={cn(iconButton, 'hidden lg:inline-flex', panelOpen && 'bg-bg-hover text-text-primary')}
-            title="Uploads"
-            aria-label={activeUploads > 0 ? `Uploads, ${activeUploads} active` : 'Uploads'}
-          >
-            <Upload />
-            {activeUploads > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-text-primary px-0.5 font-mono text-[9px] text-bg-primary">
-                {activeUploads}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            aria-label="Toggle color theme"
-            title={isLight ? 'Switch to dark' : 'Switch to light'}
-            onClick={() => setTheme(isLight ? 'dark' : 'light')}
-            className={cn(iconButton, 'hidden lg:inline-flex')}
-          >
-            {isLight ? <Moon /> : <Sun />}
-          </button>
+          <div className="relative hidden lg:flex">
+            <IconButton
+              data-popup-trigger
+              label={activeUploads ? `Uploads, ${activeUploads} active` : 'Uploads'}
+              icon={<Upload />}
+              pressed={panelOpen}
+              onClick={() => { setAccountOpen(false); togglePanel() }}
+            />
+            {activeUploads > 0 && <span className="pointer-events-none absolute right-0 top-0 h-2 w-2 rounded-full bg-accent" />}
+          </div>
 
           {/* User dropdown */}
           <DropdownMenu.Root
@@ -218,13 +213,16 @@ export function Header({ onSearchOpen }: HeaderProps) {
                     e.preventDefault()
                   }
                 }}
-                // Same corner as the uploads panel (`fixed right-2 top-14`):
-                // the 28px trigger ends 38px down the 48px header, 38+18 = 56;
-                // -8 pushes the right edge from the header's px-4 to right-2.
-                sideOffset={18}
-                alignOffset={-8}
+                sideOffset={12}
                 className={menuContentClass}
               >
+                <DropdownMenu.Label className="p-2">
+                  <StorageMeter className="w-48" />
+                </DropdownMenu.Label>
+                <DropdownMenu.Separator className={menuSeparatorClass} />
+                <DropdownMenu.Item onSelect={() => setTheme(isLight ? 'dark' : 'light')} className={menuItemClass}>
+                  {isLight ? <Moon /> : <Sun />} {isLight ? 'Dark mode' : 'Light mode'}
+                </DropdownMenu.Item>
                 <DropdownMenu.Item asChild className={menuItemClass}>
                   <Link href="/settings">
                     <Settings />
@@ -248,7 +246,7 @@ export function Header({ onSearchOpen }: HeaderProps) {
         aria-hidden
         onClick={() => { setPanelOpen(false); setAccountOpen(false) }}
         className={cn(
-          'fixed inset-x-0 bottom-0 top-12 z-40 bg-black/40 transition-opacity duration-150',
+          'fixed inset-x-0 bottom-0 top-14 lg:top-16 z-40 bg-black/40 transition-opacity duration-150',
           anyPopupOpen ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
       />

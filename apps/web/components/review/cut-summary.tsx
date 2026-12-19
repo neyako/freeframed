@@ -141,10 +141,9 @@ export function CutSummary({ comments, duration, target, onTargetChange }: CutSu
 
   return (
     // One line with no target; the meter row only appears once there's a goal.
-    // Phones get it only once there are cuts: then the after-cut runtime is the point.
-    <div className={cn('shrink-0 border-b border-border px-4 py-2.5', cuts.length === 0 && 'hidden md:block')}>
+    <div className="review-desktop shrink-0 px-2 py-2">
       <div className="flex items-baseline gap-2">
-        <span className="font-mono text-[18px] font-semibold tabular-nums text-text-primary">{formatTime(shownAfter)}</span>
+        <span className="font-mono text-[13px] font-medium tabular-nums text-text-primary">{formatTime(shownAfter)}</span>
         <span className="min-w-0 truncate text-[12.5px] text-text-tertiary">
           {cuts.length === 0
             ? 'runtime'

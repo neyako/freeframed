@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   togglePanel: vi.fn(),
 }))
 
+vi.mock('@/components/dashboard/storage-meter', () => ({ StorageMeter: () => null }))
+
 vi.mock('next/navigation', () => ({
   usePathname: () => '/projects',
 }))
@@ -67,10 +69,12 @@ describe('Header theme toggle', () => {
     mocks.togglePanel.mockClear()
   })
 
-  it("switches to light when the current theme is dark", () => {
+  it("switches to light when the current theme is dark", async () => {
     render(<Header onSearchOpen={vi.fn()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle color theme' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Account' }), { key: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Light mode' }))
 
     expect(mocks.setTheme).toHaveBeenCalledWith('light')
   })

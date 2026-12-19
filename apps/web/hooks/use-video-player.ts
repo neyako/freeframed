@@ -312,6 +312,10 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       video.removeEventListener('progress', onProgress)
 
       if (hlsRef.current) {
+        qualityLevelsRef.current = []
+        setQualityLevels([])
+        setSelectedQuality(-1)
+        setCurrentQuality(-1)
         hlsRef.current.destroy()
         hlsRef.current = null
       } else {

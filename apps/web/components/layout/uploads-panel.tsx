@@ -200,7 +200,7 @@ export function UploadsPanel() {
   // Dim scrim is a single shared element in the header (covers both popovers);
   // this panel just unmounts on close, so switching never ghosts.
   return (
-    <div className="fixed right-2 top-14 z-50 flex max-h-[min(70dvh,560px)] w-[380px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-md border border-border-strong bg-bg-elevated shadow-xl">
+    <div className="origin-top-right animate-ff-pop-in fixed right-2 top-14 lg:top-16 z-50 flex max-h-[min(70dvh,560px)] w-[380px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-md border border-border-strong bg-bg-elevated shadow-xl">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-3 pr-1.5">
         <h2 className="text-[13px] font-medium text-text-primary">Uploads</h2>
         {counts.active > 0 && (

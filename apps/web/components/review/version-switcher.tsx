@@ -107,7 +107,7 @@ export function VersionSwitcher({ versions, className }: VersionSwitcherProps) {
               title={`v${version.version_number} · ${STATUS_TITLE[version.processing_status]}`}
               onClick={() => setCurrentVersion(version)}
               className={cn(
-                'h-6 shrink-0 rounded px-2',
+                'h-6 shrink-0 rounded-[calc(var(--radius-md)-3px)] px-2',
                 active ? 'bg-bg-hover text-text-primary' : 'text-text-tertiary hover:text-text-primary',
                 !ready && 'cursor-not-allowed opacity-40',
                 version.processing_status === 'failed' && 'line-through',

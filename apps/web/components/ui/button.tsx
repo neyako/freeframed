@@ -9,7 +9,7 @@ type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive'
 type ButtonSize = 'sm' | 'md' | 'lg'
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent font-sans font-medium cursor-pointer transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-text-primary/60 disabled:pointer-events-none disabled:opacity-40 [&_svg]:h-[15px] [&_svg]:w-[15px] [&_svg]:shrink-0',
+  'ff-button inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent font-sans font-medium cursor-pointer transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-text-primary/60 disabled:pointer-events-none disabled:opacity-40 [&_svg]:h-[15px] [&_svg]:w-[15px] [&_svg]:shrink-0',
   {
     variants: {
       variant: {
