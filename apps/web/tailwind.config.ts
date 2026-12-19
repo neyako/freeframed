@@ -77,26 +77,22 @@ const config: Config = {
         // One display size per screen: the page title is the only loud type
         display: ['1.75rem', { lineHeight: '2rem', letterSpacing: '-0.025em', fontWeight: '600' }],
       },
-      // Motion ("Snappy"): one-shot, compositor-only (opacity + translate/scale),
-      // 130ms in / 90ms out. Uses the standalone `translate`/`scale` properties
-      // so keyframes never clobber layout transforms (e.g. centered dialogs).
-      // Nothing loops. Reduced-motion users get ~instant states (globals.css).
       animation: {
-        'ff-pop-in': 'ff-pop-in 130ms cubic-bezier(.2,0,0,1)',
-        'ff-pop-out': 'ff-pop-out 90ms cubic-bezier(.4,0,1,1) forwards',
-        'ff-rise-in': 'ff-rise-in 130ms cubic-bezier(.2,0,0,1)',
-        'ff-rise-out': 'ff-rise-out 90ms cubic-bezier(.4,0,1,1) forwards',
+        'ff-pop-in': 'ff-pop-in var(--motion-enter)',
+        'ff-pop-out': 'ff-pop-out var(--motion-exit) forwards',
+        'ff-rise-in': 'ff-rise-in var(--motion-enter)',
+        'ff-rise-out': 'ff-rise-out var(--motion-exit) forwards',
         'ff-fade-in': 'ff-fade-in 130ms linear',
         'ff-fade-out': 'ff-fade-out 90ms linear forwards',
-        'ff-slide-in': 'ff-slide-in 130ms cubic-bezier(.2,0,0,1)',
-        'ff-row-in': 'ff-row-in 160ms cubic-bezier(.2,0,0,1)',
-        'ff-grow-x': 'ff-grow-x 160ms cubic-bezier(.2,0,0,1)',
+        'ff-slide-in': 'ff-slide-in var(--motion-enter)',
+        'ff-row-in': 'ff-row-in var(--motion-enter)',
+        'ff-grow-x': 'ff-grow-x var(--motion-enter)',
       },
       keyframes: {
-        'ff-pop-in': { from: { opacity: '0', translate: '0 -4px', scale: '.98' }, to: { opacity: '1', translate: '0 0', scale: '1' } },
-        'ff-pop-out': { from: { opacity: '1' }, to: { opacity: '0', translate: '0 -4px', scale: '.98' } },
-        'ff-rise-in': { from: { opacity: '0', translate: '0 4px', scale: '.98' }, to: { opacity: '1', translate: '0 0', scale: '1' } },
-        'ff-rise-out': { from: { opacity: '1' }, to: { opacity: '0', translate: '0 4px', scale: '.98' } },
+        'ff-pop-in': { from: { opacity: '0', translate: '0 -4px', scale: '.96' }, to: { opacity: '1', translate: '0 0', scale: '1' } },
+        'ff-pop-out': { from: { opacity: '1' }, to: { opacity: '0', translate: '0 -4px', scale: '.96' } },
+        'ff-rise-in': { from: { opacity: '0', translate: '0 9px', scale: '.96' }, to: { opacity: '1', translate: '0 0', scale: '1' } },
+        'ff-rise-out': { from: { opacity: '1' }, to: { opacity: '0', translate: '0 9px', scale: '.96' } },
         'ff-fade-in': { from: { opacity: '0' }, to: { opacity: '1' } },
         'ff-fade-out': { from: { opacity: '1' }, to: { opacity: '0' } },
         'ff-slide-in': { from: { opacity: '0', translate: '12px 0' }, to: { opacity: '1', translate: '0 0' } },

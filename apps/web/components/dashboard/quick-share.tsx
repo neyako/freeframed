@@ -5,7 +5,6 @@ import Link from "next/link";
 import { Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { FrameCorners } from "@/components/shared/wordmark";
 import { cn } from "@/lib/utils";
 import { ProgressTrack } from "@/components/ui/progress";
 import { CopyButton } from "@/components/review/share-link-control-primitives";
@@ -88,17 +87,6 @@ export function QuickShare() {
     setUploadId(nextUploadId);
   }
 
-  function handleDropZoneKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    inputRef.current?.click();
-  }
-
-  function handleChooseClick(event: React.MouseEvent<HTMLButtonElement>) {
-    event.stopPropagation();
-    inputRef.current?.click();
-  }
-
   function handleDragEnter(event: React.DragEvent<HTMLDivElement>) {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
@@ -137,58 +125,39 @@ export function QuickShare() {
   };
 
   return (
-    <section className="space-y-2">
-      <h2 className="text-[13px] font-medium text-text-primary">Quick share</h2>
-
+    <section aria-labelledby="quick-share" className="space-y-3">
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => inputRef.current?.click()}
-        onKeyDown={handleDropZoneKeyDown}
+        data-drop-zone
+        data-drag={dragKind ?? undefined}
         onDragEnter={handleDragEnter}
         onDragOver={(event) => event.preventDefault()}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          // No dashed box: the mark's corners outline the drop area, and go red
-          // when a video is over it
-          "relative flex cursor-pointer items-center gap-3 px-3 py-3 transition-colors duration-100 hover:bg-white/[0.02]",
-          dragKind === "video" && "bg-white/[0.04]",
+          "relative flex min-h-24 items-center justify-between gap-2 rounded-xl border border-border-strong bg-bg-secondary px-4 py-4 transition-colors hover:border-text-tertiary focus-within:border-border-focus sm:min-h-[180px] sm:flex-col sm:justify-center sm:gap-3 sm:border-dashed sm:text-center",
+          dragKind === "video" && "border-accent bg-accent/10",
+          dragKind === "other" && "border-status-error",
         )}
       >
-        <FrameCorners className="inset-0" muted={dragKind !== "video"} />
-        <Upload
-          className={cn(
-            "h-[15px] w-[15px] shrink-0 transition-[transform,color] duration-100",
-            dragKind === "video" ? "-translate-y-0.5 text-text-primary" : "text-text-tertiary",
-          )}
-        />
-        <p
-          className={cn(
-            "flex-1 text-[13px]",
-            dragKind === "video" ? "text-text-primary" : dragKind === "other" ? "text-accent" : "text-text-secondary",
-          )}
-        >
-          {dragKind === "video" ? (
-            "Release to upload"
-          ) : dragKind === "other" ? (
-            "Videos only"
-          ) : (
-            <>
-              {/* Phones can't drop files; say what the button gets you instead */}
-              <span className="pointer-coarse:hidden">Drop a video here</span>
-              <span className="hidden pointer-coarse:inline">Upload from your phone</span>
-            </>
-          )}
-        </p>
-        <Button type="button" variant="secondary" size="sm" onClick={handleChooseClick}>
-          Choose video
+        <div>
+          <h2 id="quick-share" className="text-lg font-semibold tracking-tight sm:text-xl">Quick share</h2>
+          <p aria-live="polite" className="mt-0.5 text-[13px] text-text-secondary">
+            {dragKind === "video" ? "Release to upload" : dragKind === "other" ? "Videos only" : (
+              <>
+                <span className="hidden sm:inline sm:pointer-coarse:hidden">Drop a video here</span>
+                <span className="sm:hidden sm:pointer-coarse:inline">Tap to upload</span>
+              </>
+            )}
+          </p>
+        </div>
+        <Button type="button" className="h-10 shrink-0 after:absolute after:inset-0" onClick={() => inputRef.current?.click()}>
+          <Upload /> Choose video
         </Button>
         <input
           ref={inputRef}
           type="file"
           accept="video/*"
-          className="sr-only"
+          hidden
           aria-label="Choose video"
           onChange={(event) => {
             void handleFile(event.currentTarget.files?.[0] ?? null);
@@ -197,7 +166,7 @@ export function QuickShare() {
         />
       </div>
 
-      {message && <p className="text-[12px] text-accent">{message}</p>}
+      {message && <p role="alert" className="text-sm text-status-error">{message}</p>}
 
       {activeUpload && (
         <div className="space-y-1.5">

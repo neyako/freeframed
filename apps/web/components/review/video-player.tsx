@@ -1,21 +1,20 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   Maximize,
   Minimize,
-  Pause,
   Play,
   Volume2,
   VolumeX,
+  ChevronDown,
   ChevronUp,
   Check,
   Repeat,
-  RotateCcw,
-  RotateCw,
-  Download,
 } from "lucide-react";
 import { cn, formatTime } from "@/lib/utils";
+import { IconButton } from "@/components/affect/icon-button";
 import { Timecode } from "@/components/shared/timecode";
 import { cutAt, mergedCuts, toEditTime, toSourceTime } from "@/lib/cuts";
 import { api } from "@/lib/api";
@@ -23,6 +22,10 @@ import { useReviewStore, useFormatPosition, type TimeFormat } from "@/stores/rev
 import { useVideoPlayer } from "@/hooks/use-video-player";
 import { resolveStreamUrl } from "@/components/share/share-stream";
 import { useReview } from "./review-provider";
+import { usePlaybackHold } from "./use-playback-hold";
+import { PlaybackIcon } from "./playback-icon";
+import { CutSummary } from "./cut-summary";
+import { VideoAmbient } from "./video-ambient";
 import { ProgressBar, releaseFocus } from "./progress-bar";
 import type { Comment } from "@/types";
 
@@ -35,114 +38,31 @@ interface StreamUrlResponse {
 interface VideoPlayerProps {
   assetId: string;
   comments?: Comment[];
+  target?: number | null;
+  onTargetChange?: (seconds: number | null) => void;
   overlay?: React.ReactNode;
   className?: string;
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
   initialStreamUrl?: string | null;
   poster?: string | null;
-  /** When set, a download button appears in the transport bar. Gate by permission at the call site. */
-  onDownload?: () => void;
 }
-
-// ─── Video frame constraint ──────────────────────────────────────────────────
-
-/**
- * Wraps children so they are positioned exactly over the visible video frame,
- * excluding the black letterbox bars created by object-contain.
- */
-function VideoFrameConstraint({
-  videoRef,
-  children,
-}: {
-  videoRef: React.RefObject<HTMLVideoElement>;
-  children: React.ReactNode;
-}) {
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<React.CSSProperties>({});
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    const calc = () => {
-      const container = video.parentElement;
-      if (!container) return;
-
-      const cw = container.clientWidth;
-      const ch = container.clientHeight;
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-
-      if (!vw || !vh) {
-        // Video metadata not loaded yet — fill container
-        setStyle({ position: "absolute", inset: 0 });
-        return;
-      }
-
-      const containerAspect = cw / ch;
-      const videoAspect = vw / vh;
-
-      let renderW: number, renderH: number, offsetX: number, offsetY: number;
-
-      if (videoAspect > containerAspect) {
-        // Video wider than container — letterbox top/bottom
-        renderW = cw;
-        renderH = cw / videoAspect;
-        offsetX = 0;
-        offsetY = (ch - renderH) / 2;
-      } else {
-        // Video taller than container — letterbox left/right
-        renderH = ch;
-        renderW = ch * videoAspect;
-        offsetX = (cw - renderW) / 2;
-        offsetY = 0;
-      }
-
-      setStyle({
-        position: "absolute",
-        left: offsetX,
-        top: offsetY,
-        width: renderW,
-        height: renderH,
-      });
-    };
-
-    calc();
-    video.addEventListener("loadedmetadata", calc);
-    video.addEventListener("resize", calc);
-
-    const ro = new ResizeObserver(calc);
-    if (video.parentElement) ro.observe(video.parentElement);
-
-    return () => {
-      video.removeEventListener("loadedmetadata", calc);
-      video.removeEventListener("resize", calc);
-      ro.disconnect();
-    };
-  }, [videoRef]);
-
-  return (
-    <div ref={wrapperRef} style={style} className="overflow-hidden">
-      {children}
-    </div>
-  );
-}
-
-// ─── Component ────────────────────────────────────────────────────────────────
 
 const SPEED_OPTIONS = [1, 1.25, 1.5, 2, 4, 8, 16] as const;
 
 export function VideoPlayer({
   assetId,
   comments = [],
+  target = null,
+  onTargetChange,
   overlay,
   className,
   initialStreamUrl,
   poster,
-  onDownload,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [remaining, setRemaining] = useState(false);
+  const [resolution, setResolution] = useState("");
   const [loop, setLoop] = useState(false);
   const [editView, setEditView] = useState(false);
 
@@ -150,11 +70,11 @@ export function VideoPlayer({
   const timeFormat = useReviewStore((s) => s.timeFormat);
   const setTimeFormat = useReviewStore((s) => s.setTimeFormat);
   const versionId = useReviewStore((s) => s.currentVersion?.id);
-  const { registerPauseHandler } = useReview();
+  const { registerPauseHandler, shareToken } = useReview();
   const [timeFormatOpen, setTimeFormatOpen] = useState(false);
   const timeFormatRef = useRef<HTMLDivElement>(null);
   const [qualityOpen, setQualityOpen] = useState(false);
-  const qualityRef = useRef<HTMLDivElement>(null);
+  const [aspect, setAspect] = useState(16 / 9);
   const stageRef = useRef<HTMLDivElement>(null);
   // A press on the picture that only dismissed a dropdown must not also toggle
   // playback. Cleared at the next stage pointerdown, so a right-click or a drag
@@ -179,26 +99,12 @@ export function VideoPlayer({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [timeFormatOpen]);
 
-  useEffect(() => {
-    if (!qualityOpen) return;
-    const handleClick = (e: MouseEvent) => {
-      if (qualityRef.current && !qualityRef.current.contains(e.target as Node)) {
-        setQualityOpen(false);
-        if (stageRef.current?.contains(e.target as Node)) {
-          swallowStageClickRef.current = true;
-        }
-      }
-    };
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [qualityOpen]);
-
   const displayTime = useFormatPosition();
-
 
   // Load the stream URL — reset immediately on asset/version change so the old
   // video doesn't keep playing while the new URL is being fetched.
   useEffect(() => {
+    setQualityOpen(false);
     setStreamUrl(null);
     if (initialStreamUrl) {
       setStreamUrl(resolveStreamUrl(initialStreamUrl));
@@ -221,6 +127,7 @@ export function VideoPlayer({
   }, [assetId, versionId, initialStreamUrl]);
 
   const player = useVideoPlayer(streamUrl);
+  const { start, finish, active: isHoldingFast } = usePlaybackHold(player);
 
   const {
     videoRef,
@@ -242,24 +149,30 @@ export function VideoPlayer({
     seek,
     setPlaybackRate,
     setQuality,
-    setVolume,
     toggleMute,
     toggleFullscreen,
   } = player;
 
-  // The picker shows what the viewer chose; on Auto it also names the rung
-  // hls.js is playing, instead of flipping to that rung's label.
-  const activeQualityLabel = qualityLevels.find((l) => l.index === currentQuality)?.label;
-  const autoQualityLabel = activeQualityLabel ? `Auto (${activeQualityLabel})` : "Auto";
-  const selectedQualityLabel =
-    selectedQuality === -1
-      ? autoQualityLabel
-      : (qualityLevels.find((l) => l.index === selectedQuality)?.label ?? "Auto");
+  const activeQuality = qualityLevels.find(level => level.index === currentQuality)?.label ?? resolution;
+  const selectedLabel = qualityLevels.find(level => level.index === selectedQuality)?.label;
+  const qualityLabel = selectedLabel || activeQuality || "Auto";
+  const autoLabel = activeQuality ? `Auto (${activeQuality})` : "Auto";
+  const qualityOptions = useMemo(() => {
+    const options = qualityLevels.map(({ index, label, width, height, bitrate }) => ({
+      index, label, bitrate, pixels: Math.min(width || height, height),
+    }));
+    options.sort((a, b) => b.pixels - a.pixels || b.bitrate - a.bitrate);
+    return [...options, { index: -1, label: autoLabel }];
+  }, [qualityLevels, autoLabel]);
 
   // Edit view plays the video as it will be cut: the bar and clock run on
   // after-cut time and playback jumps over each cut. Source view is untouched.
   const cuts = useMemo(() => mergedCuts(comments, duration), [comments, duration]);
   const editCuts = editView && cuts.length > 0 ? cuts : null;
+  const elapsed = editCuts ? toEditTime(currentTime, editCuts) : currentTime;
+  const total = editCuts ? toEditTime(duration, editCuts) : duration;
+  const time = remaining ? Math.max(0, total - elapsed) : elapsed;
+  const switchTime = remaining ? "Show elapsed time" : "Show remaining time";
 
   useEffect(() => {
     const video = videoRef.current;
@@ -328,6 +241,7 @@ export function VideoPlayer({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
+        qualityOpen ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         isDrawingMode
@@ -339,8 +253,9 @@ export function VideoPlayer({
 
       switch (e.code) {
         case "Space":
+          if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("button, a, select, [contenteditable]"))) return;
           e.preventDefault();
-          togglePlay();
+          if (!e.repeat) start("space");
           break;
         case "ArrowLeft":
           e.preventDefault();
@@ -374,15 +289,19 @@ export function VideoPlayer({
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space" && finish("space") === "tap") togglePlay();
+    };
+
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay, seekBy, isDrawingMode, handleSpeedCycle, pause, videoRef]);
+    window.addEventListener("keyup", handleKeyUp);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
+  }, [togglePlay, seekBy, isDrawingMode, handleSpeedCycle, pause, videoRef, start, finish, qualityOpen]);
 
   const handleContainerClick = useCallback(() => {
-    if (holdSuppressClickRef.current) {
-      holdSuppressClickRef.current = false;
-      return;
-    }
     if (swallowStageClickRef.current) {
       swallowStageClickRef.current = false;
       return;
@@ -392,62 +311,12 @@ export function VideoPlayer({
     }
   }, [togglePlay, isDrawingMode]);
 
-  // Hold-to-fast: press-and-hold the video area plays at 2x (TikTok/YouTube style)
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdPrevRateRef = useRef(1);
-  const holdActiveRef = useRef(false);
-  const holdSuppressClickRef = useRef(false);
-  const [isHoldingFast, setIsHoldingFast] = useState(false);
-
-  const startHold = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (isDrawingMode) return;
-      // Keep receiving pointerup even if the pointer leaves the element
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        /* unsupported pointer capture — hold still works via pointerup on element */
-      }
-      holdTimerRef.current = setTimeout(() => {
-        holdPrevRateRef.current = playbackRate;
-        holdActiveRef.current = true;
-        setPlaybackRate(2);
-        setIsHoldingFast(true);
-        holdSuppressClickRef.current = true;
-      }, 500);
-    },
-    [isDrawingMode, playbackRate, setPlaybackRate],
-  );
-
-  const endHold = useCallback(() => {
-    if (holdTimerRef.current) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-    if (holdActiveRef.current) {
-      holdActiveRef.current = false;
-      setPlaybackRate(holdPrevRateRef.current);
-      setIsHoldingFast(false);
-    }
-  }, [setPlaybackRate]);
-
-  useEffect(() => () => {
-    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-  }, []);
-
-  // While holding, hls.js recovery or the browser can reset the native rate — pin it back
-  useEffect(() => {
-    if (!isHoldingFast) return;
-    const video = videoRef.current;
-    if (!video) return;
-    const enforce = () => {
-      if (holdActiveRef.current && video.playbackRate !== 2) {
-        video.playbackRate = 2;
-      }
-    };
-    video.addEventListener("ratechange", enforce);
-    return () => video.removeEventListener("ratechange", enforce);
-  }, [isHoldingFast, videoRef]);
+  function updateFrame(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const { videoWidth, videoHeight } = event.currentTarget;
+    if (!videoWidth || !videoHeight) return;
+    setAspect(videoWidth / videoHeight);
+    setResolution(`${Math.min(videoWidth, videoHeight)}p`);
+  }
 
   const handleFullscreen = useCallback(() => {
     if (containerRef.current) {
@@ -455,52 +324,68 @@ export function VideoPlayer({
     }
   }, [toggleFullscreen]);
 
-  return (
+  const playerView = (
     <div
       ref={containerRef}
+      style={{ "--video-aspect": aspect } as React.CSSProperties}
       className={cn(
-        "flex flex-col h-full w-full",
-        isFullscreen && "fixed inset-0 z-50",
+        "review-video flex min-h-0 flex-col h-full w-full",
+        isFullscreen ? "fixed inset-0 z-50 bg-bg-primary" : "relative",
         className,
       )}
     >
-      {/* Video area — fills available space, object-contain preserves aspect ratio with letterbox */}
       <div
         ref={stageRef}
-        className="flex-1 relative min-h-0 bg-black overflow-hidden cursor-pointer select-none touch-none"
+        className="video-stage relative grid min-h-0 flex-1 cursor-pointer select-none place-items-center touch-none"
         onPointerDownCapture={() => {
           swallowStageClickRef.current = false;
         }}
         onClick={handleContainerClick}
-        onPointerDown={startHold}
-        onPointerUp={endHold}
-        onPointerCancel={endHold}
+        onPointerDown={event => {
+          if (isDrawingMode || event.button !== 0 || !event.isPrimary) return;
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          start("pointer");
+        }}
+        onPointerUp={event => {
+          if (event.isPrimary && finish("pointer") === "hold") swallowStageClickRef.current = true;
+        }}
+        onPointerCancel={() => finish("pointer")}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <video
-          ref={videoRef}
-          data-review-video
-          className={cn(
-            "absolute inset-0 w-full h-full object-contain",
-            isDrawingMode ? "pointer-events-none" : "",
-          )}
-          poster={poster ?? undefined}
-          playsInline
-          preload="metadata"
-          loop={loop}
-        />
+        <div className="video-frame relative">
+          {!isFullscreen && <VideoAmbient videoRef={videoRef} />}
+          <video
+            ref={videoRef}
+            data-review-video
+            data-portrait={aspect < 1 || undefined}
+            onLoadedMetadata={updateFrame}
+            onResize={updateFrame}
+            onEmptied={() => setResolution("")}
+            className={cn("absolute inset-0 h-full w-full object-contain", isDrawingMode && "pointer-events-none")}
+            poster={poster ?? undefined}
+            playsInline
+            preload="metadata"
+            loop={loop}
+          />
+          {overlay && <div className="absolute inset-0 overflow-hidden">{overlay}</div>}
+        </div>
 
-        {/* Loading spinner */}
+        {!qualityOpen && !isPlaying && !isLoading && !error && !isDrawingMode && currentTime === 0 && (
+          <span aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center">
+            <span className="grid h-12 w-12 place-items-center rounded-full bg-black/50 text-white sm:h-16 sm:w-16">
+              <Play size={22} fill="currentColor" />
+            </span>
+          </span>
+        )}
         {isLoading && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <span className="rounded bg-black/60 px-2 py-1 text-[12px] text-white/80">Loading…</span>
           </div>
         )}
 
-        {/* Hold-to-fast indicator */}
-        {isHoldingFast && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded bg-black/70 px-2.5 py-1 font-mono text-xs text-white">
-            2x ››
+        {(isHoldingFast || playbackRate !== 1) && (
+          <div role="status" className="animate-ff-rise-in pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded bg-black/70 px-2.5 py-1 font-mono text-xs text-white">
+            {isHoldingFast ? 2 : playbackRate}×
           </div>
         )}
 
@@ -510,18 +395,29 @@ export function VideoPlayer({
             <p className="text-status-error text-sm">{error}</p>
           </div>
         )}
-
-        {/* Overlay slot (annotation canvas / overlay) — constrained to video frame */}
-        {overlay && (
-          <VideoFrameConstraint videoRef={videoRef}>
-            {overlay}
-          </VideoFrameConstraint>
-        )}
       </div>
 
-      {/* Progress bar */}
-      <div className="shrink-0 bg-bg-primary">
+      {/* A clicked control
+          neither takes focus nor leaves it in the comment box, so the next
+          I / O / Enter marks and adds a cut; Tab focus still works as usual.
+          Popover triggers (aria-expanded) keep normal focus, so Enter while
+          their popover is open stays with them instead of adding a cut. */}
+      <div
+        className="review-transport flex items-center"
+        onMouseDown={(e) => {
+          const button = (e.target as HTMLElement).closest("button");
+          if (!button || button.hasAttribute("aria-expanded")) return;
+          e.preventDefault();
+          releaseFocus();
+        }}
+      >
+        <IconButton
+          icon={<PlaybackIcon playing={isPlaying} />}
+          label={isPlaying ? "Pause" : "Play"}
+          onClick={togglePlay}
+        />
         <ProgressBar
+          className="video-timeline"
           currentTime={currentTime}
           duration={duration}
           buffered={buffered}
@@ -530,115 +426,40 @@ export function VideoPlayer({
           cuts={editCuts}
           onSeek={seek}
         />
-      </div>
-
-      {/* Bottom transport bar (matches audio player style). A clicked control
-          neither takes focus nor leaves it in the comment box, so the next
-          I / O / Enter marks and adds a cut; Tab focus still works as usual.
-          Popover triggers (aria-expanded) keep normal focus, so Enter while
-          their popover is open stays with them instead of adding a cut. */}
-      <div
-        className="grid grid-cols-[1fr_auto_1fr] items-center h-12 px-2 sm:px-4 bg-bg-secondary border-t border-border shrink-0"
-        onMouseDown={(e) => {
-          const button = (e.target as HTMLElement).closest("button");
-          if (!button || button.hasAttribute("aria-expanded")) return;
-          e.preventDefault();
-          releaseFocus();
-        }}
-      >
-        {/* Left: Play, Loop, Speed, Volume */}
-        <div className="flex items-center gap-1 sm:gap-2 justify-self-start">
-          {/* ml-4 keeps it out of iOS Safari's ~20px left-edge swipe-back zone, which swallows taps that start there */}
+        <div className="relative flex shrink-0 items-center" ref={timeFormatRef}>
           <button
-            onClick={() => seekBy(-5, currentTime)}
-            className="md:hidden ml-4 flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-primary transition-colors"
-            aria-label="Back 5 seconds"
+            type="button"
+            onClick={() => setRemaining(value => !value)}
+            aria-label={switchTime}
+            title={switchTime}
+            className="video-counter font-mono"
           >
-            <RotateCcw className="h-4 w-4" />
-          </button>
-
-          <button
-            onClick={togglePlay}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-md border border-border bg-bg-tertiary text-text-primary hover:border-border-strong transition-[transform,border-color,background-color] active:scale-90"
-            aria-label={isPlaying ? "Pause" : "Play"}
-          >
-            <span className="t-icon-swap" data-state={isPlaying ? "b" : "a"}>
-              <Play className="t-icon h-4 w-4" data-icon="a" />
-              <Pause className="t-icon h-4 w-4" data-icon="b" />
+            <span className="counter-value" key={remaining ? "remaining" : "elapsed"}>
+              {remaining && "−"}
+              <span className={shareToken || editCuts ? undefined : "review-phone"}>{formatTime(remaining ? Math.ceil(time) : time)}</span>
+              {!shareToken && !editCuts && (
+                <span className="review-desktop"><Timecode value={displayTime(remaining && timeFormat === "standard" ? Math.ceil(time) : time)} /></span>
+              )}
             </span>
           </button>
-
-          <button
-            onClick={() => seekBy(5, currentTime)}
-            className="md:hidden flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-primary transition-colors"
-            aria-label="Forward 5 seconds"
-          >
-            <RotateCw className="h-4 w-4" />
-          </button>
-
-          <button
-            onClick={() => setLoop((p) => !p)}
-            className={cn(
-              "hidden md:flex h-7 w-7 items-center justify-center rounded transition-colors",
-              loop
-                ? "text-accent"
-                : "text-text-tertiary hover:text-text-primary",
-            )}
-            aria-label="Loop"
-          >
-            <Repeat className="h-4 w-4" />
-          </button>
-
-          <button
-            onClick={handleSpeedCycle}
-            className="hidden md:block font-mono text-xs text-text-secondary hover:text-text-primary"
-            aria-label="Playback speed"
-          >
-            {playbackRate}x
-          </button>
-
-          <button
-            onClick={toggleMute}
-            className="hidden md:flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-primary transition-colors"
-            aria-label={isMuted ? "Unmute" : "Mute"}
-          >
-            <span
-              className="t-icon-swap"
-              data-state={isMuted || volume === 0 ? "b" : "a"}
+          {!shareToken && (
+            <button
+              type="button"
+              aria-label="Time format"
+              onClick={() => setTimeFormatOpen(value => !value)}
+              aria-expanded={timeFormatOpen}
+              className="review-desktop flex h-8 w-5 items-center justify-center rounded-sm hover:bg-bg-hover"
             >
-              <Volume2 className="t-icon h-4 w-4" data-icon="a" />
-              <VolumeX className="t-icon h-4 w-4" data-icon="b" />
-            </span>
-          </button>
-        </div>
-
-        {/* Center: Timecode display with format picker */}
-        <div className="relative justify-self-center" ref={timeFormatRef}>
-          <button
-            onClick={() => setTimeFormatOpen((p) => !p)}
-            aria-expanded={timeFormatOpen}
-            // A bare readout, like a deck's counter: no box, the digits are the UI
-            className="flex items-center gap-1.5 rounded-sm px-2 py-1 hover:bg-bg-hover transition-colors"
-          >
-            <span className="font-mono tabular-nums text-[13px] sm:text-[16px] font-semibold text-text-primary tracking-[-0.01em]">
-              {/* Just where you are: the length lives in the panel header
-                  ("0:15 after cuts, from 0:18"), so it isn't repeated here */}
-              {editCuts ? (
-                // The edit's own clock while playing it as cut
-                formatTime(toEditTime(currentTime, editCuts))
-              ) : (
-                <Timecode value={displayTime(currentTime)} />
-              )}
-            </span>
-            <ChevronUp
-              className={cn(
-                "h-3 w-3 text-text-tertiary transition-transform",
-                timeFormatOpen && "rotate-180",
-              )}
-            />
-          </button>
+              <ChevronUp
+                className={cn(
+                  "h-3 w-3 text-text-tertiary transition-transform",
+                  timeFormatOpen && "rotate-180",
+                )}
+              />
+            </button>
+          )}
           {timeFormatOpen && (
-            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 w-48 rounded-md border border-border-strong bg-bg-elevated p-1 shadow-2xl duration-100 animate-ff-rise-in">
+            <div className="video-popover origin-bottom animate-ff-pop-in review-desktop left-1/2 w-48 -translate-x-1/2">
               <div className="px-2 py-1.5 text-[12px] text-text-tertiary">
                 Time format
               </div>
@@ -671,117 +492,91 @@ export function VideoPlayer({
             </div>
           )}
         </div>
-
-        {/* Right: Source/Edit, Quality, Fullscreen */}
-        <div className="flex items-center gap-1 sm:gap-2 justify-self-end">
-          {/* Desktop only, like loop and speed: the phone transport row is full */}
-          {cuts.length > 0 && (
-            <div className="hidden md:flex rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
-              {([false, true] as const).map((edit) => (
-                <button
-                  key={String(edit)}
-                  onClick={() => setEditView(edit)}
-                  aria-pressed={editView === edit}
-                  title={edit ? "Play it as cut" : "Original timeline"}
-                  className={cn(
-                    "px-2.5 py-1 transition-colors",
-                    editView === edit ? "bg-bg-elevated text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                  )}
-                >
-                  {edit ? "Cut" : "Original"}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Quality selector */}
-          {qualityLevels.length > 0 && (
-            <div className="relative shrink-0" ref={qualityRef}>
-              <button
-                onClick={() => setQualityOpen((p) => !p)}
-                aria-expanded={qualityOpen}
-                className="flex items-center gap-1 rounded-sm px-2 py-1 tabular-nums text-[12px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
-                aria-label="Quality"
-              >
-                {/* Phones drop the "(1080p)" so the fullscreen button keeps its room */}
-                <span className="hidden sm:inline">{selectedQualityLabel}</span>
-                <span className="sm:hidden">{selectedQuality === -1 ? "Auto" : selectedQualityLabel}</span>
-                <ChevronUp
-                  className={cn(
-                    "h-3 w-3 text-text-tertiary transition-transform",
-                    qualityOpen && "rotate-180",
-                  )}
-                />
+        <div className="review-desktop transport-options flex items-center gap-1">
+          <IconButton
+            label={isMuted ? "Unmute" : "Mute"}
+            icon={
+              <span className="t-icon-swap" data-state={isMuted || !volume ? "b" : "a"}>
+                <Volume2 className="t-icon" data-icon="a" />
+                <VolumeX className="t-icon" data-icon="b" />
+              </span>
+            }
+            onClick={toggleMute}
+          />
+          {!shareToken && <IconButton icon={<Repeat />} label="Loop" pressed={loop} onClick={() => setLoop(p => !p)} />}
+        </div>
+        {cuts.length > 0 && (
+          <CutSummary
+            cuts={cuts}
+            duration={duration}
+            target={target}
+            onTargetChange={isFullscreen ? undefined : onTargetChange}
+            timeline={{ edited: editView, onChange: setEditView }}
+          />
+        )}
+        {qualityLevels.length > 1 ? (
+          <Dialog.Root open={qualityOpen} onOpenChange={setQualityOpen}>
+            <Dialog.Trigger asChild>
+              <button type="button" className="video-resolution" aria-label="Resolution" title={selectedLabel ?? autoLabel}>
+                <span className="counter-value" key={selectedQuality}>{qualityLabel}</span>
+                <ChevronDown size={12} aria-hidden />
               </button>
-              {qualityOpen && (
-                <div className="absolute bottom-full right-0 mb-2 z-50 w-36 rounded border border-border bg-bg-elevated py-1.5 duration-100 animate-ff-rise-in">
-                  <button
-                    className={cn(
-                      "flex w-full items-center justify-between px-3 py-2 text-[13px] transition-colors",
-                      selectedQuality === -1
-                        ? "text-text-primary"
-                        : "text-text-secondary hover:bg-bg-hover",
-                    )}
-                    onClick={() => {
-                      setQuality(-1);
-                      setQualityOpen(false);
-                    }}
-                  >
-                    {autoQualityLabel}{" "}
-                    {selectedQuality === -1 && (
-                      <Check className="h-4 w-4 text-accent" />
-                    )}
-                  </button>
-                  {qualityLevels.map((level) => (
+            </Dialog.Trigger>
+            <Dialog.Portal container={containerRef.current}>
+              <Dialog.Overlay className="quality-backdrop" />
+              <Dialog.Content
+                className="quality-menu origin-bottom-right data-[state=open]:animate-ff-pop-in data-[state=closed]:animate-ff-pop-out"
+                aria-describedby={undefined}
+                onOpenAutoFocus={e => {
+                  const selected = containerRef.current?.querySelector<HTMLButtonElement>('.quality-options [aria-pressed="true"]');
+                  if (!selected) return;
+                  e.preventDefault();
+                  selected.focus();
+                }}
+              >
+                <Dialog.Title className="sr-only">Video resolution</Dialog.Title>
+                <div className="quality-options">
+                  {qualityOptions.map(level => (
                     <button
                       key={level.index}
-                      className={cn(
-                        "flex w-full items-center justify-between px-3 py-2 text-[13px] transition-colors",
-                        selectedQuality === level.index
-                          ? "text-text-primary"
-                          : "text-text-secondary hover:bg-bg-hover",
-                      )}
+                      type="button"
+                      aria-pressed={selectedQuality === level.index}
                       onClick={() => {
                         setQuality(level.index);
                         setQualityOpen(false);
                       }}
                     >
-                      {level.label}{" "}
-                      {selectedQuality === level.index && (
-                        <Check className="h-4 w-4 text-accent" />
-                      )}
+                      {level.label}
+                      {selectedQuality === level.index && <Check size={16} className="text-accent" />}
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* Download (only when caller grants permission) */}
-          {onDownload && (
-            <button
-              onClick={onDownload}
-              className="flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-primary transition-colors"
-              aria-label="Download"
-            >
-              <Download className="h-4 w-4" />
-            </button>
-          )}
-
-          {/* Fullscreen */}
-          <button
-            onClick={handleFullscreen}
-            className="flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-primary transition-colors"
-            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-          >
-            {isFullscreen ? (
-              <Minimize className="h-4 w-4" />
-            ) : (
-              <Maximize className="h-4 w-4" />
-            )}
-          </button>
-        </div>
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
+        ) : resolution && (
+          <span className="video-resolution" title="Video resolution">{resolution}</span>
+        )}
+        <IconButton
+          label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          icon={
+            <span className="t-icon-swap" data-state={isFullscreen ? "b" : "a"}>
+              <Maximize className="t-icon" data-icon="a" />
+              <Minimize className="t-icon" data-icon="b" />
+            </span>
+          }
+          onClick={handleFullscreen}
+        />
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {playerView}
+      {!isFullscreen && onTargetChange && !cuts.length && (
+        <CutSummary cuts={cuts} duration={duration} target={target} onTargetChange={onTargetChange} />
+      )}
+    </>
   );
 }

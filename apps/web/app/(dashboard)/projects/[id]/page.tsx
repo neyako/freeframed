@@ -333,7 +333,7 @@ export default function ProjectDetailPage() {
     // Fill exactly the viewport (the dashboard template only sets a min-height,
     // so h-full can't resolve) and scroll inside: the sticky bulk-action bar
     // needs this scroller, and the folder sidebar stays put
-    <div className="flex min-h-0 flex-1 basis-0 flex-col overflow-hidden lg:flex-row">
+    <div className="ff-page flex min-h-0 flex-1 basis-0 flex-col overflow-hidden lg:flex-row">
       {/* Left sidebar */}
       {!leftPanelOpen && (
         <div className="hidden w-10 shrink-0 flex-col items-center border-r border-border pt-2 lg:flex">
@@ -343,7 +343,7 @@ export default function ProjectDetailPage() {
         </div>
       )}
       {leftPanelOpen && (
-        <nav className="hidden w-52 shrink-0 flex-col border-r border-border p-2 lg:flex">
+        <nav className="mx-3 mb-3 hidden w-52 shrink-0 flex-col rounded-lg bg-bg-secondary p-3 lg:flex">
           <FolderTree
             tree={tree}
             currentFolderId={currentFolderId}
@@ -466,7 +466,7 @@ export default function ProjectDetailPage() {
             Trash
           </button>
         </div>
-        <div className="p-4">
+        <div className="p-4 lg:pt-1 lg:pr-7">
           {showTrash ? (
             <div className="space-y-2">
               <h2 className="text-[13px] font-medium text-text-primary">Trash</h2>

@@ -49,12 +49,33 @@ describe("CommentInput range comments", () => {
   beforeEach(() => {
     localStorage.clear();
     useReviewStore.setState({
+      timeFormat: "standard",
       playheadTime: 0,
       rangeStart: null,
       rangeEnd: null,
       isDrawingMode: false,
       pendingAnnotation: null,
     });
+  });
+
+  it("shows the clock as inactive at zero unless a range is marked", () => {
+    setup();
+    const clock = screen.getByRole("button", { name: "Whole video" });
+
+    expect(clock).toBeDisabled();
+    expect(clock).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(screen.getByTitle("Set range start (I)"));
+    expect(clock).toBeEnabled();
+    expect(clock).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByTitle("Clear range"));
+    setPlayhead(4);
+    expect(clock).toBeEnabled();
+    expect(clock).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(clock);
+    expect(clock).toHaveAttribute("aria-pressed", "false");
   });
 
   it("submits point comment when no range set (existing behavior)", async () => {
@@ -68,10 +89,10 @@ describe("CommentInput range comments", () => {
     );
   });
 
-  it("submits range when in-point set then playhead scrubbed forward", async () => {
+  it("submits a cut after starting a range with the phone control and scrubbing forward", async () => {
     const onSubmit = setup();
     setPlayhead(12);
-    fireEvent.click(screen.getByTitle("Set range start (I)"));
+    fireEvent.click(screen.getByRole("button", { name: "Start time range" }));
     setPlayhead(18);
     await typeAndSend("cut this section");
     await waitFor(() =>
@@ -189,7 +210,9 @@ describe("CommentInput range comments", () => {
     act(() => {
       useReviewStore.setState({ rangeStart: 6.8, rangeEnd: 9 });
     });
-    // The chip reads the player clock (SMPTE timecode by default)
+    expect(screen.getByText("0:06")).toBeVisible();
+    expect(screen.getByText("0:09")).toBeVisible();
+    act(() => useReviewStore.getState().setTimeFormat("timecode"));
     expect(
       screen.getAllByText((_, el) => /^00:00:06:\d\d–00:00:09:00$/.test(el?.textContent ?? "")).length,
     ).toBeGreaterThan(0);
@@ -267,7 +290,7 @@ describe("CommentInput attachments", () => {
     expect(screen.getByText("50%")).toBeTruthy();
 
     await act(async () => finish());
-    expect(screen.getByTitle("Send (Enter)").textContent).toBe("");
+    expect(screen.getByRole("button", { name: "Post comment" })).toHaveTextContent("Post");
   });
 });
 

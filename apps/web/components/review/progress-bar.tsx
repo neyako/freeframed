@@ -187,6 +187,7 @@ function stopMouse(e: React.PointerEvent) {
 interface CommentMarkerProps {
   comment: Comment
   leftPercent: number
+  gapPercent: number
   authorName: string
   avatarUrl: string | null
   isHovered: boolean
@@ -199,6 +200,7 @@ interface CommentMarkerProps {
 const CommentMarker = React.memo(function CommentMarker({
   comment,
   leftPercent,
+  gapPercent,
   authorName,
   avatarUrl,
   isHovered,
@@ -213,7 +215,7 @@ const CommentMarker = React.memo(function CommentMarker({
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation)
   const seekTo = useReviewStore((s) => s.seekTo)
   const formatPosition = useFormatPosition()
-  const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number } | null>(null)
+  const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number; arrow: number } | null>(null)
 
   // Recalculate tooltip position when hovered to avoid viewport clipping
   useEffect(() => {
@@ -223,10 +225,12 @@ const CommentMarker = React.memo(function CommentMarker({
     }
     const rect = markerRef.current.getBoundingClientRect()
     const tooltipWidth = 240
-    let left = rect.left + rect.width / 2 - tooltipWidth / 2
-    if (left < 8) left = 8
-    if (left + tooltipWidth > window.innerWidth - 8) left = window.innerWidth - 8 - tooltipWidth
-    setTooltipPos({ left, top: rect.top - 8 })
+    const center = rect.left + rect.width / 2
+    const bar = markerRef.current.closest('.review-transport')?.getBoundingClientRect()
+    const inset = bar && bar.width >= tooltipWidth ? bar.left : 8
+    const right = bar && bar.width >= tooltipWidth ? bar.right : window.innerWidth - 8
+    const left = Math.max(inset, Math.min(center - tooltipWidth / 2, right - tooltipWidth))
+    setTooltipPos({ left, top: (bar?.top ?? rect.top) - 6, arrow: center - left })
   }, [isHovered])
 
   const handleClick = useCallback(() => {
@@ -245,8 +249,8 @@ const CommentMarker = React.memo(function CommentMarker({
     <div
       ref={markerRef}
       data-comment-marker
-      className={cn('group/marker absolute top-0 -translate-x-1/2 cursor-pointer hover:z-10', isFocused && 'z-10')}
-      style={{ left: `${leftPercent}%` }}
+      className={cn('group/marker absolute top-0 w-3 min-w-[4px] pointer-coarse:w-5 -translate-x-1/2 cursor-pointer hover:z-10', isFocused && 'z-10')}
+      style={{ left: `${leftPercent}%`, maxWidth: `${gapPercent}%` }}
       onMouseEnter={onHover}
       onMouseLeave={onLeave}
       onPointerDown={stopMouse}
@@ -255,7 +259,7 @@ const CommentMarker = React.memo(function CommentMarker({
     >
       {/* A frame tick: red while the note is open, gray once resolved, white
           when focused. Who wrote it shows on hover, so the bar stays a ruler. */}
-      <div className="flex h-5 w-3 items-start justify-center pointer-coarse:w-5">
+      <div className="flex h-5 items-start justify-center">
         <span
           className={cn(
             'block w-[2px] rounded-[1px] transition-[height,background-color] duration-100',
@@ -311,7 +315,7 @@ const CommentMarker = React.memo(function CommentMarker({
             </p>
           </div>
           {/* Arrow */}
-          <div className="flex justify-center">
+          <div className="flex" style={{ paddingLeft: tooltipPos.arrow - 4 }}>
             <div className="w-2 h-2 bg-bg-elevated border-b border-r border-border rotate-45 -mt-1" />
           </div>
         </div>,
@@ -440,7 +444,9 @@ export function ProgressBar({
   }, [isDragging, clearPreview])
 
   const pointMarkers = useMemo(
-    () => comments.filter((c) => c.timecode_start !== null && !c.resolved),
+    () => comments
+      .filter((c) => c.timecode_start !== null && !c.resolved)
+      .sort((a, b) => a.timecode_start! - b.timecode_start!),
     [comments],
   )
   const rangeMarkers = useMemo(
@@ -448,6 +454,7 @@ export function ProgressBar({
     [comments],
   )
 
+  const positions = pointMarkers.map(c => timeToPercent(c.timecode_start!))
   const playPercent = timeToPercent(currentTime)
   const bufferedPercent = timeToPercent(buffered)
 
@@ -456,6 +463,7 @@ export function ProgressBar({
     // landing beside the thin track would otherwise pan the page instead.
     <div
       className={cn('relative flex flex-col w-full group/progress py-1 cursor-pointer touch-none', className)}
+      data-scrubbing={isDragging || undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -465,17 +473,17 @@ export function ProgressBar({
       {/* Track area */}
       <div
         ref={trackRef}
-        className="relative w-full h-1.5 group-hover/progress:h-2 bg-border rounded-full before:absolute before:-inset-y-3 before:content-['']"
+        data-track className="relative w-full h-1.5 group-hover/progress:h-2 bg-text-primary/50 rounded-full before:absolute before:-inset-y-3 before:content-['']"
       >
         {/* Buffered range */}
         <div
-          className="absolute inset-y-0 left-0 bg-border-secondary rounded-full"
+          className="absolute inset-y-0 left-0 bg-text-primary/20 rounded-full"
           style={{ width: `${bufferedPercent}%` }}
         />
 
         {/* Played range stays neutral: red marks only "now" (the playhead), open notes and cuts */}
         <div
-          className="absolute inset-y-0 left-0 rounded-full bg-text-primary/35"
+          className="absolute inset-y-0 left-0 rounded-full bg-text-primary/70"
           style={{ width: `${playPercent}%` }}
         />
 
@@ -536,7 +544,7 @@ export function ProgressBar({
 
         {/* Playhead thumb */}
         <div
-          className="absolute top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-[1px] bg-accent pointer-events-none z-10"
+          data-playhead className="absolute top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-[1px] bg-accent pointer-events-none z-10"
           style={{ left: `${playPercent}%`, transform: 'translateX(-50%) translateY(-50%)' }}
         />
       </div>
@@ -544,14 +552,17 @@ export function ProgressBar({
       {/* Comment markers row: one tick per note under the bar; the hovered
           one comes to the front. */}
       {pointMarkers.length > 0 && (
-        <div className="relative w-full h-5 mt-1">
-          {pointMarkers.map((c) => {
+        <div data-markers className="relative w-full h-5 mt-1">
+          {pointMarkers.map((c, i) => {
+            const left = positions[i]
+            const gap = Math.min(left - (positions[i - 1] ?? -100), (positions[i + 1] ?? 200) - left)
             const authorName = c.author?.name ?? c.guest_author?.name ?? 'Unknown'
             return (
               <CommentMarker
                 key={c.id}
                 comment={c}
-                leftPercent={timeToPercent(c.timecode_start ?? 0)}
+                leftPercent={left}
+                gapPercent={gap}
                 authorName={authorName}
                 avatarUrl={c.author?.avatar_url ?? null}
                 // The frame preview wins while scrubbing over a range comment

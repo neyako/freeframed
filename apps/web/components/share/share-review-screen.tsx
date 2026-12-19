@@ -1,14 +1,16 @@
 'use client'
 
 import * as React from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { dialogContentClass, dialogOverlayClass } from '@/components/ui/surface'
+import { Input } from '@/components/ui/input'
 import {
   Download,
-  MessageSquare,
-  PanelRightClose,
-  PanelRightOpen,
   ArrowLeft,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { ReviewWorkspace } from '@/components/review/review-workspace'
+import { IconButton } from '@/components/affect/icon-button'
+import { Button } from '@/components/ui/button'
 import { Wordmark } from '@/components/shared/wordmark'
 import { useAuthStore } from '@/stores/auth-store'
 import { useReviewStore } from '@/stores/review-store'
@@ -20,7 +22,6 @@ import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput, type CommentDraft } from '@/components/review/comment-input'
 import { AnnotationOverlay } from '@/components/review/annotation-overlay'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
-import { CutSummary } from '@/components/review/cut-summary'
 import { VersionSwitcher } from '@/components/review/version-switcher'
 import { API_URL, fetchShareStreamInfo, handleDownload, resolveStreamUrl } from './share-stream'
 import { ShareWatermark } from './share-watermark'
@@ -51,28 +52,13 @@ export function ShareReviewScreen(props: ShareReviewScreenProps) {
 function ShareReviewInner({
   token, shareSession, assetName, viewerName, senderName, permission, allowDownload, watermark, onBack,
 }: ShareReviewScreenProps) {
-  const { asset, versions, isLoading, comments, refetchComments, addComment } = useReview()
+  const { asset, versions, isLoading, comments, refetchComments, addComment, pauseVideo } = useReview()
   const currentVersion = useReviewStore((s) => s.currentVersion)
   const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
   const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
-  const [sidebarOpen, setSidebarOpen] = React.useState(false)
-  const autoOpenedRef = React.useRef(false)
-  // Guests see the same after-cut runtime as the owner (read-only: no target picker)
-  const runtime = currentVersion?.files?.find((f) => f.duration_seconds)?.duration_seconds ?? null
 
   const canComment = permission === 'comment'
   const versionReady = currentVersion?.processing_status === 'ready'
-  React.useEffect(() => {
-    if (autoOpenedRef.current) return
-    const isDesktop =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(min-width: 768px)').matches
-    if (isDesktop || comments.length > 0) {
-      setSidebarOpen(true)
-      autoOpenedRef.current = true
-    }
-  }, [comments.length])
-
   const assetId = asset?.id
   const assetType = asset?.asset_type
   const initialStreamUrl = asset?.stream_url ?? null
@@ -224,142 +210,94 @@ function ShareReviewInner({
 
   return (
     <div className="flex flex-col h-dvh bg-bg-primary text-text-primary">
-      {/* Top bar — same style as project review */}
-      <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-primary shrink-0">
-        <div className="flex items-center gap-1 min-w-0 flex-1">
-          {onBack && (
-            <button onClick={onBack} className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors shrink-0">
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-          )}
-          {!onBack && <Wordmark showName={false} className="mx-1.5 text-[13px]" />}
-          <span className="text-[13px] font-medium text-text-primary truncate">{assetName}</span>
-          {versions.length === 0 && currentVersion && (
-            <span className="ml-1.5 shrink-0 text-[12px] tabular-nums text-text-tertiary">v{currentVersion.version_number}</span>
-          )}
-          {/* Who's asking: the client should know whose cut this is */}
-          {senderName && (
-            <span className="ml-2 min-w-0 truncate text-[12px] text-text-tertiary">from {senderName}</span>
-          )}
+      <header className="review-header flex shrink-0 items-center gap-3 px-3 sm:px-6">
+        {onBack ? <IconButton label="Back to folder" icon={<ArrowLeft />} onClick={onBack} /> : (
+          <Wordmark showName={false} className="text-lg" />
+        )}
+        <div className="min-w-0 flex-1">
+          <h1 className="line-clamp-2 break-words text-sm font-semibold leading-tight tracking-tight sm:line-clamp-1 sm:text-base">{assetName}</h1>
+          {senderName && <p className="review-desktop truncate text-xs text-text-tertiary">Shared by {senderName}</p>}
         </div>
-        <div className="flex items-center gap-2">
-          {versions.length > 0 && (
-            <VersionSwitcher versions={versions} />
-          )}
-          {allowDownload && (
-            <button className="flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-text-inverse bg-text-primary hover:opacity-90 transition-opacity" onClick={() => handleDownload(token, asset.id, shareSession, currentVersion?.id)}>
-              <Download className="h-3 w-3" /> Download
-            </button>
-          )}
-          <button onClick={() => setSidebarOpen(v => !v)} className="hidden md:flex items-center justify-center h-8 w-8 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors">
-            {sidebarOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
-          </button>
-        </div>
-      </div>
+        <VersionSwitcher versions={versions} />
+        {allowDownload && (
+          <Button variant="secondary" aria-label="Download" onClick={() => handleDownload(token, asset.id, shareSession, currentVersion?.id)}>
+            <Download /><span className="hidden sm:inline">Download</span>
+          </Button>
+        )}
+      </header>
 
-      {/* Main: viewer + sidebar */}
-      <div className="flex flex-col md:flex-row flex-1 overflow-hidden min-h-0">
-        {/* Media viewer — reuses project components */}
-        <div className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0">
-          {asset.asset_type === 'video' && versionReady && streamInfo ? (
-            <VideoPlayer
-              assetId={asset.id}
-              key={streamInfo.url}
-              comments={comments}
-              className="flex-1"
-              initialStreamUrl={streamInfo.url}
-              poster={streamInfo.poster}
-              onDownload={allowDownload ? () => handleDownload(token, asset.id, shareSession, currentVersion?.id) : undefined}
-              overlay={
+      <ReviewWorkspace
+        count={comments.length}
+        discussion={canComment || comments.length ? close => (
+          <CommentPanel
+            comments={comments}
+            guest
+            onCollapse={close}
+            currentUserId={currentUserId}
+            mutationQuery={mutationQuery}
+            ownGuestCommentIds={ownGuestCommentIds}
+            onDelete={handleDeleteComment}
+            onReply={pauseVideo}
+            onSubmitReply={canComment ? async (parentId: string, body: string) => {
+              await ensureGuestIdentity()
+              await submitComment(body, undefined, undefined, undefined, parentId)
+            } : undefined}
+          />
+        ) : undefined}
+        composer={canComment && (
+          <CommentInput
+            assetId={asset.id}
+            projectId=""
+            assetType={asset.asset_type}
+            visibilityLocked
+            onSubmit={async ({ body, timecodeStart, timecodeEnd, annotation: annotationData }: CommentDraft) => {
+              await ensureGuestIdentity()
+              await submitComment(body, timecodeStart, timecodeEnd, annotationData)
+            }}
+          />
+        )}
+      >
+        {asset.asset_type === 'video' && versionReady && streamInfo ? (
+          <VideoPlayer
+            assetId={asset.id}
+            key={streamInfo.url}
+            comments={comments}
+            className="flex-1"
+            initialStreamUrl={streamInfo.url}
+            poster={streamInfo.poster}
+            overlay={
+              <>
+                <AnnotationOverlay key={focusedCommentId ?? 'none'} />
+                {isDrawingMode && <AnnotationCanvas />}
+                {watermarkOverlay}
+              </>
+            }
+          />
+        ) : asset.asset_type === 'audio' && versionReady ? (
+          <div className="relative flex-1 flex flex-col">
+            <AudioPlayer asset={asset} version={currentVersion} comments={comments} className="flex-1" />
+            {watermarkOverlay}
+          </div>
+        ) : asset.asset_type === 'image' && versionReady ? (
+          <div className="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
+            <ImageViewer
+              asset={asset}
+              version={currentVersion}
+              annotationCanvas={
                 <>
                   <AnnotationOverlay key={focusedCommentId ?? 'none'} />
                   {isDrawingMode && <AnnotationCanvas />}
-                  {watermarkOverlay}
                 </>
               }
             />
-          ) : asset.asset_type === 'audio' && versionReady ? (
-            <div className="relative flex-1 flex flex-col">
-              <AudioPlayer asset={asset} version={currentVersion} comments={comments} className="flex-1" />
-              {watermarkOverlay}
-            </div>
-          ) : asset.asset_type === 'image' && versionReady ? (
-            <div className="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
-              <ImageViewer
-                asset={asset}
-                version={currentVersion}
-                annotationCanvas={
-                  <>
-                    <AnnotationOverlay key={focusedCommentId ?? 'none'} />
-                    {isDrawingMode && <AnnotationCanvas />}
-                  </>
-                }
-              />
-              {watermarkOverlay}
-            </div>
-          ) : (
-            <div className="flex-1 flex items-center justify-center">
-              <span className="text-[13px] text-text-tertiary">Loading…</span>
-            </div>
-          )}
-        </div>
-
-        {!sidebarOpen && (
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="md:hidden flex items-center justify-center gap-1.5 w-full py-2.5 text-xs font-medium text-text-secondary border-t border-border bg-bg-secondary shrink-0"
-          >
-            <MessageSquare className="h-4 w-4" />
-            Show comments{comments.length > 0 ? ` (${comments.length})` : ''}
-          </button>
-        )}
-
-        {/* Right sidebar — reuses project comment panel */}
-        {sidebarOpen && (
-          <div className={cn(
-            "w-full md:h-auto md:w-[360px] flex flex-col border-t md:border-t-0 border-l-0 md:border-l border-border bg-bg-secondary shrink-0 animate-ff-rise-in md:animate-ff-slide-in",
-            // Drawing on a phone: the sheet shrinks to the composer so the frame gets the room
-            isDrawingMode ? "h-auto" : "h-[50dvh]",
-          )}>
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className={cn("md:hidden flex items-center justify-center w-full py-2 border-b border-border", isDrawingMode && "hidden")}
-              aria-label="Hide comments"
-            >
-              <span className="h-1 w-8 rounded-full bg-border-strong" />
-            </button>
-            <div className={cn("flex-1 flex flex-col min-h-0 overflow-hidden", isDrawingMode && "hidden md:flex")}>
-              {runtime !== null && asset.asset_type === 'video' && (
-                <CutSummary comments={comments} duration={runtime} target={null} />
-              )}
-              <CommentPanel
-                comments={comments}
-                currentUserId={currentUserId}
-                mutationQuery={mutationQuery}
-                ownGuestCommentIds={ownGuestCommentIds}
-                onDelete={handleDeleteComment}
-                onReply={() => {}}
-                onSubmitReply={canComment ? async (parentId: string, body: string) => {
-                  await ensureGuestIdentity()
-                  await submitComment(body, undefined, undefined, undefined, parentId)
-                } : undefined}
-              />
-            </div>
-            {canComment && (
-              <CommentInput
-                assetId={asset.id}
-                projectId=""
-                assetType={asset.asset_type}
-                visibilityLocked
-                onSubmit={async ({ body, timecodeStart, timecodeEnd, annotation: annotationData }: CommentDraft) => {
-                  await ensureGuestIdentity()
-                  await submitComment(body, timecodeStart, timecodeEnd, annotationData)
-                }}
-              />
-            )}
+            {watermarkOverlay}
+          </div>
+        ) : (
+          <div className="flex-1 flex items-center justify-center">
+            <span className="text-[13px] text-text-tertiary">Loading…</span>
           </div>
         )}
-      </div>
+      </ReviewWorkspace>
 
       {/* Guest identity prompt */}
       {showGuestPrompt && !isLoggedIn && (
@@ -379,48 +317,45 @@ function GuestIdentityPrompt({ onSave, onCancel }: { onSave: (name: string, emai
   const [email, setEmail] = React.useState('')
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
-      role="dialog"
-      aria-modal="true"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onCancel()
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing && name.trim() && email.trim()) onSave(name.trim(), email.trim())
-      }}
-    >
-      <div className="w-full max-w-sm rounded border border-border bg-bg-elevated p-5">
-        <h3 className="text-sm font-semibold text-text-primary mb-1">Leave a comment</h3>
-        <p className="text-xs text-text-tertiary mb-4">Enter your name and email to comment on this shared asset.</p>
-        <div className="space-y-3">
-          <input
-            type="text"
-            placeholder="Your name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-            autoFocus
-          />
-          <input
-            type="email"
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-          />
-        </div>
-        <div className="flex items-center justify-end gap-2 mt-4">
-          <button onClick={onCancel} className="px-3 py-1.5 text-xs text-text-tertiary hover:text-text-primary transition-colors">
-            Cancel
-          </button>
-          <button
-            disabled={!name.trim() || !email.trim()}
-            onClick={() => onSave(name.trim(), email.trim())}
-            className="px-4 py-1.5 rounded-md bg-text-primary text-xs font-medium text-text-inverse hover:opacity-90 disabled:opacity-50 transition-opacity"
+    <Dialog.Root open onOpenChange={open => { if (!open) onCancel() }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={dialogOverlayClass} />
+        <Dialog.Content className={`${dialogContentClass} max-h-[calc(100dvh-1rem)] guest-prompt max-w-sm overflow-y-auto overscroll-contain`}>
+          <Dialog.Title className="text-base font-semibold">Leave a comment</Dialog.Title>
+          <Dialog.Description className="mt-1 text-[13px] text-text-secondary">
+            Enter your name and email to post.
+          </Dialog.Description>
+          <form
+            className="mt-4 grid gap-3"
+            onSubmit={e => {
+              e.preventDefault()
+              if (name.trim() && email.trim()) onSave(name.trim(), email.trim())
+            }}
           >
-            Continue
-          </button>
-        </div>
-      </div>
-    </div>
+            <Input
+              aria-label="Your name"
+              placeholder="Your name"
+              autoComplete="name"
+              value={name}
+              onChange={e => setName(e.target.value)}
+              className="h-10 text-base sm:text-sm"
+            />
+            <Input
+              type="email"
+              aria-label="Email address"
+              placeholder="Email address"
+              autoComplete="email"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              className="h-10 text-base sm:text-sm"
+            />
+            <div className="col-span-full flex justify-end gap-2 pt-1">
+              <Button type="button" variant="ghost" size="lg" onClick={onCancel}>Cancel</Button>
+              <Button type="submit" size="lg" className="disabled:bg-bg-hover disabled:text-text-tertiary disabled:opacity-100" disabled={!name.trim() || !email.trim()}>Post</Button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

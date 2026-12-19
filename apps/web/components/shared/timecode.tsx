@@ -6,12 +6,12 @@ import { cn } from '@/lib/utils'
  * reserved for time; everything else in the UI is sans.
  */
 export function Timecode({ value, className }: { value: string; className?: string }) {
-  let lead = value.match(/^[0:]*/)?.[0] ?? ''
+  let lead = value.split(':').length === 4 ? value.match(/^[0:]*/)?.[0] ?? '' : ''
   // All zeros: keep the last pair lit so it still reads as a time
   if (lead.length >= value.length) lead = value.slice(0, Math.max(0, value.length - 2))
   return (
     <span className={cn('font-mono tabular-nums', className)}>
-      {lead && <span className="opacity-40">{lead}</span>}
+      {lead && <span className="opacity-75">{lead}</span>}
       {value.slice(lead.length)}
     </span>
   )

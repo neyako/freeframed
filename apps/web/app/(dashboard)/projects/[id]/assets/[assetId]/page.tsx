@@ -3,6 +3,10 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { IconButton } from '@/components/affect/icon-button'
+import { ReviewWorkspace } from '@/components/review/review-workspace'
+import { menuContentClass, menuItemClass } from '@/components/ui/surface'
 import { useToast } from '@/components/shared/toast'
 import { ReviewProvider, useReview } from '@/components/review/review-provider'
 import { captureAnnotationSnapshot, reviewVideoElement, uploadAnnotationSnapshot } from '@/lib/annotation-snapshot'
@@ -31,11 +35,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Columns2,
-  MessageSquare,
+  MoreHorizontal,
   FilePlus2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { mergedCuts } from '@/lib/cuts'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { ApiError } from '@/lib/api'
 import type { AssetResponse, FolderTreeNode, Project } from '@/types'
@@ -64,7 +68,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const router = useRouter()
   const toast = useToast()
   const searchParams = useSearchParams()
-  const { asset, versions, isLoading, error: reviewError, refetchVersions } = useReview()
+  const { asset, versions, isLoading, error: reviewError, refetchVersions, pauseVideo } = useReview()
   const currentVersion = useReviewStore((s) => s.currentVersion)
   const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
   const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
@@ -77,7 +81,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const versionFileInputRef = useRef<HTMLInputElement>(null)
   usePageTitle(asset?.name ?? null)
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [targetOverride, setTargetOverride] = useState<{ assetId: string; seconds: number | null } | null>(null)
 
@@ -113,7 +116,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     }
   }
   const deepLinkApplied = useRef(false)
-  const autoOpenedRef = useRef(false)
 
   const { data: folderTree } = useSWR<FolderTreeNode[]>(
     project && !reviewError && !projectDenied
@@ -162,19 +164,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     removeReaction,
     mutate: mutateComments,
   } = useComments(asset?.id || '', currentVersion?.id || '')
-
-  // Open the comments panel by default on desktop; on mobile keep it hidden
-  // unless the asset already has comments. Runs once; the user's later choice sticks.
-  useEffect(() => {
-    if (autoOpenedRef.current) return
-    const isDesktop =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(min-width: 768px)').matches
-    if (isDesktop || comments.length > 0) {
-      setSidebarOpen(true)
-      autoOpenedRef.current = true
-    }
-  }, [comments.length])
 
   // Comment links carry the comment's version (?versionId=...) — open that one
   const deepLinkVersionApplied = useRef(false)
@@ -343,6 +332,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           <VideoPlayer
             assetId={asset.id}
             comments={comments}
+            target={target}
+            onTargetChange={handleTargetChange}
             className="flex-1 min-h-0"
             overlay={
               <>
@@ -389,23 +380,25 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     }
   }
 
+  const title = breadcrumbTrail && asset.name.startsWith(`${breadcrumbTrail} / `)
+    ? asset.name.slice(breadcrumbTrail.length + 3)
+    : asset.name
+
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden">
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-bg-primary px-3 sm:px-4">
-        <Button variant="ghost" size="sm" className="w-[30px] px-0" onClick={handleBack} aria-label="Back">
-          <ArrowLeft />
-        </Button>
+      <div className="review-header flex shrink-0 items-center gap-2 px-3 sm:gap-3 sm:px-6">
+        <IconButton icon={<ArrowLeft />} label="Back" onClick={handleBack} />
         <div className="min-w-0">
           {/* Phones pick versions by tapping the name; wider screens get tabs */}
-          <div className="hidden truncate text-[13px] font-medium leading-tight text-text-primary sm:block">{asset.name}</div>
-          <VersionNameMenu name={asset.name} versions={versions} className="sm:hidden" />
-          <div className="truncate text-[11.5px] leading-tight text-text-tertiary">
+          <div className="hidden truncate text-base font-semibold tracking-tight leading-tight text-text-primary sm:block">{title}</div>
+          <VersionNameMenu name={title} versions={versions} className="sm:hidden" />
+          <div className="review-desktop truncate text-[11.5px] leading-tight text-text-tertiary">
             {breadcrumbTrail}
           </div>
         </div>
         <VersionSwitcher versions={versions} className="ml-1 hidden shrink-0 sm:flex" />
 
-        <div className="flex flex-1 items-center justify-end gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {totalAssets > 1 && (
             <div className="mr-1 hidden items-center md:flex">
               <Button variant="ghost" size="sm" className="w-[30px] px-0" onClick={() => prevAsset && navigateAsset(prevAsset.id)} disabled={!prevAsset} title="Previous asset">
@@ -434,25 +427,35 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               setTimeout(() => refetchVersions(), 800)
             }}
           />
-          {/* Icon-only on phones, so an editor can send v2 from the couch */}
-          <Button variant="ghost" size="sm" onClick={() => versionFileInputRef.current?.click()} title="Upload a new version" aria-label="New version">
-            <FilePlus2 />
-            <span className="hidden md:inline">New version</span>
-          </Button>
-          <Button variant="ghost" size="sm" onClick={handleDownload} disabled={downloading} title="Download original file">
-            <Download />
-            <span className="hidden sm:inline">{downloading ? 'Preparing…' : 'Download'}</span>
+          <Button variant="secondary" className="hidden lg:inline-flex" onClick={() => versionFileInputRef.current?.click()}>
+            <FilePlus2 /> New version
           </Button>
           <ShareDialog assetId={asset.id} />
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn('hidden w-[30px] px-0 md:inline-flex', sidebarOpen && 'text-text-primary')}
-            onClick={() => setSidebarOpen((p) => !p)}
-            title="Toggle comments"
-          >
-            <Columns2 />
-          </Button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <IconButton icon={<MoreHorizontal />} label="File actions" />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={8} className={menuContentClass}>
+                <DropdownMenu.Item className={cn(menuItemClass, 'lg:hidden')} onSelect={() => versionFileInputRef.current?.click()}>
+                  <FilePlus2 /> Upload new version
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItemClass} disabled={downloading} onSelect={handleDownload}>
+                  <Download /> {downloading ? 'Preparing…' : 'Download original'}
+                </DropdownMenu.Item>
+                {totalAssets > 1 && (
+                  <>
+                    <DropdownMenu.Item className={cn(menuItemClass, 'md:hidden')} disabled={!prevAsset} onSelect={() => prevAsset && navigateAsset(prevAsset.id)}>
+                      <ChevronLeft /> Previous file
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className={cn(menuItemClass, 'md:hidden')} disabled={!nextAsset} onSelect={() => nextAsset && navigateAsset(nextAsset.id)}>
+                      <ChevronRight /> Next file
+                    </DropdownMenu.Item>
+                  </>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         </div>
       </div>
 
@@ -465,80 +468,44 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         />
       )}
 
-      {/* ─── Main content: viewer + sidebar ────────────────────────────── */}
-      <div className="flex flex-col md:flex-row flex-1 overflow-hidden min-h-0">
-        {/* Left: viewer column */}
-        <div className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0">
-          {/* Media viewer */}
-          {renderMediaViewer()}
-        </div>
-
-        {!sidebarOpen && (
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="md:hidden flex items-center justify-center gap-1.5 w-full py-2.5 text-xs font-medium text-text-secondary border-t border-border bg-bg-secondary shrink-0"
-          >
-            <MessageSquare className="h-4 w-4" />
-            Show comments{comments.length > 0 ? ` (${comments.length})` : ''}
-          </button>
+      <ReviewWorkspace
+        count={comments.length}
+        summary={runtime !== null && asset.asset_type === 'audio' && (
+          <CutSummary
+            cuts={mergedCuts(comments, runtime)}
+            duration={runtime}
+            target={target}
+            onTargetChange={handleTargetChange}
+          />
         )}
-
-        {/* Right: comments sidebar */}
-        {sidebarOpen && (
-          <div
-            className={cn(
-              'w-full flex flex-col border-t md:border-t-0 border-l-0 md:border-l border-border bg-bg-secondary shrink-0 animate-ff-rise-in md:animate-ff-slide-in md:h-auto md:w-[372px]',
-              isDrawingMode ? 'h-auto' : 'h-[50dvh]',
-            )}
-          >
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className={cn(
-                'md:hidden flex items-center justify-center w-full py-2 border-b border-border',
-                isDrawingMode && 'hidden',
-              )}
-              aria-label="Hide comments"
-            >
-              <span className="h-1 w-8 rounded-full bg-border-strong" />
-            </button>
-
-            {/* Content */}
-            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              <div className={cn('flex-1 flex flex-col min-h-0 overflow-hidden', isDrawingMode && 'hidden md:flex')}>
-                {runtime !== null && (asset.asset_type === 'video' || asset.asset_type === 'audio') && (
-                  <CutSummary
-                    comments={comments as any}
-                    duration={runtime}
-                    target={target}
-                    onTargetChange={handleTargetChange}
-                  />
-                )}
-                <CommentPanel
-                  comments={comments as any}
-                  isLoading={commentsLoading}
-                  currentUserId={user?.id}
-                  onResolve={resolveComment}
-                  onToggleCut={toggleCut}
-                  onDelete={deleteComment}
-                  onAddReaction={addReaction}
-                  onRemoveReaction={removeReaction}
-                  onReply={() => {}}
-                  onSubmitReply={handleSubmitReply}
-                  showExport
-                />
-              </div>
-              <CommentInput
-                assetId={asset.id}
-                projectId={asset.project_id}
-                assetType={asset.asset_type}
-                onSubmit={handleSubmitComment}
-                annotationData={annotationData}
-              />
-            </div>
-          </div>
+        discussion={close => (
+          <CommentPanel
+            comments={comments as any}
+            isLoading={commentsLoading}
+            currentUserId={user?.id}
+            onResolve={resolveComment}
+            onToggleCut={toggleCut}
+            onDelete={deleteComment}
+            onAddReaction={addReaction}
+            onRemoveReaction={removeReaction}
+            onReply={pauseVideo}
+            onSubmitReply={handleSubmitReply}
+            onCollapse={close}
+            showExport
+          />
         )}
-      </div>
-
+        composer={
+          <CommentInput
+            assetId={asset.id}
+            projectId={asset.project_id}
+            assetType={asset.asset_type}
+            onSubmit={handleSubmitComment}
+            annotationData={annotationData}
+          />
+        }
+      >
+        {renderMediaViewer()}
+      </ReviewWorkspace>
     </div>
   )
 }

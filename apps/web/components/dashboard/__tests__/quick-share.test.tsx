@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
@@ -159,6 +159,24 @@ describe("QuickShare", () => {
       screen.getByRole("button", { name: "Choose video" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Recent quick shares")).not.toBeInTheDocument();
+  });
+
+  it("starts a single upload when a video drops on the Quick share heading", async () => {
+    renderQuickShare();
+
+    const zone = screen.getByRole("heading", { name: "Quick share" });
+    const file = new File(["video"], "edit.mp4", { type: "video/mp4" });
+    const dataTransfer = {
+      types: ["Files"],
+      items: [{ kind: "file", type: file.type }],
+      files: [file],
+    };
+    fireEvent.dragEnter(zone, { dataTransfer });
+    expect(screen.getByText("Release to upload")).toBeVisible();
+
+    fireEvent.drop(zone, { dataTransfer });
+    await waitFor(() => expect(mocks.startUpload).toHaveBeenCalledTimes(1));
+    expect(mocks.startUpload.mock.calls[0]?.[0]).toBe(file);
   });
 
   it("posts to quick-share and starts an upload on file select", async () => {

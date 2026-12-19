@@ -50,7 +50,7 @@ const initialState = {
   focusedCommentId: null,
   pendingAnnotation: null,
   activeAnnotation: null,
-  timeFormat: 'timecode' as TimeFormat,
+  timeFormat: 'standard' as TimeFormat,
   isDrawingMode: false,
   drawingTool: 'pen' as DrawingTool,
   drawingColor: '#FF3B30',

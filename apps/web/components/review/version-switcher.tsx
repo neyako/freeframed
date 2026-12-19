@@ -4,6 +4,7 @@ import * as React from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown } from 'lucide-react'
 import { cn, formatRelativeTime } from '@/lib/utils'
+import { ClipTitle } from '@/components/shared/clip-title'
 import { Button } from '@/components/ui/button'
 import { useReviewStore } from '@/stores/review-store'
 import type { AssetVersion } from '@/types'
@@ -107,7 +108,7 @@ export function VersionSwitcher({ versions, className }: VersionSwitcherProps) {
               title={`v${version.version_number} · ${STATUS_TITLE[version.processing_status]}`}
               onClick={() => setCurrentVersion(version)}
               className={cn(
-                'h-6 shrink-0 rounded px-2',
+                'h-6 shrink-0 rounded-[calc(var(--radius-md)-3px)] px-2',
                 active ? 'bg-bg-hover text-text-primary' : 'text-text-tertiary hover:text-text-primary',
                 !ready && 'cursor-not-allowed opacity-40',
                 version.processing_status === 'failed' && 'line-through',
@@ -143,7 +144,7 @@ interface VersionNameMenuProps {
   className?: string
 }
 
-const NAME_CLASS = 'truncate text-[13px] font-medium leading-tight text-text-primary'
+const NAME_CLASS = 'line-clamp-2 text-balance break-words text-[13px] font-medium leading-tight text-text-primary'
 
 /**
  * The asset name as the version picker: tapping it lists the versions. The
@@ -154,7 +155,7 @@ export function VersionNameMenu({ name, versions, className }: VersionNameMenuPr
   const currentVersion = useReviewStore((s) => s.currentVersion)
   const sorted = useSortedVersions(versions)
 
-  if (sorted.length < 2) return <div className={cn(NAME_CLASS, className)}>{name}</div>
+  if (sorted.length < 2) return <div className={cn(NAME_CLASS, className)}><ClipTitle name={name} /></div>
 
   const latestReady = sorted.findLast((v) => v.processing_status === 'ready')
   const olderVersion =
@@ -163,9 +164,9 @@ export function VersionNameMenu({ name, versions, className }: VersionNameMenuPr
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
-        className={cn('flex max-w-full items-center gap-1.5 text-left outline-none', className)}
+        className={cn('flex min-h-10 max-w-full items-center gap-1.5 text-left focus-visible:outline-2', className)}
       >
-        <span className={NAME_CLASS}>{name}</span>
+        <span className={NAME_CLASS}><ClipTitle name={name} /></span>
         {olderVersion && (
           <span className="inline-flex h-4 shrink-0 items-center justify-center rounded bg-text-primary px-1 font-mono text-[11px] leading-none text-bg-primary">
             v{olderVersion.version_number}
@@ -173,8 +174,7 @@ export function VersionNameMenu({ name, versions, className }: VersionNameMenuPr
         )}
         <ChevronDown className="h-3 w-3 shrink-0 text-text-tertiary" />
       </DropdownMenu.Trigger>
-      {/* Drops past the folder line under the name to the header's bottom edge */}
-      <VersionMenuContent sorted={sorted} align="start" sideOffset={23} />
+      <VersionMenuContent sorted={sorted} align="start" sideOffset={8} />
     </DropdownMenu.Root>
   )
 }

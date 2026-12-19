@@ -78,15 +78,11 @@ export function ShareDialog({ assetId }: ShareDialogProps) {
         onClick={() => void toggle()}
         onPointerEnter={() => void prefetch()}
         onFocus={() => void prefetch()}
-        // Phones: plain like its neighbours in the cramped header row
-        className={cn(
-          "max-sm:bg-transparent max-sm:text-text-secondary max-sm:hover:bg-bg-hover max-sm:hover:text-text-primary",
-          dropdownOpen && "bg-text-primary/85 max-sm:bg-bg-hover max-sm:text-text-primary",
-        )}
+        className={cn("h-[34px] px-3", dropdownOpen && "bg-text-primary/85")}
         title="Share"
       >
-        <Share2 className="h-4 w-4" />
-        <span className="hidden sm:inline">Share</span>
+        <Share2 className="review-desktop h-4 w-4" />
+        <span>Share</span>
       </Button>
 
       {/* Always mounted, opacity-only — same as the header's shared scrim.
@@ -95,7 +91,7 @@ export function ShareDialog({ assetId }: ShareDialogProps) {
       <div
         aria-hidden
         className={cn(
-          "fixed inset-x-0 bottom-0 top-14 z-40 bg-black/40 transition-opacity duration-150",
+          "fixed inset-x-0 bottom-0 top-[var(--header-height)] z-40 bg-black/40 transition-opacity duration-150",
           dropdownOpen ? "opacity-100" : "opacity-0 pointer-events-none",
         )}
         onClick={() => setDropdownOpen(false)}
@@ -107,9 +103,9 @@ export function ShareDialog({ assetId }: ShareDialogProps) {
             keyframes means no unmount race. */}
         <div
           className={cn(
-            "fixed left-2 right-2 top-16 z-50 w-auto sm:left-auto sm:right-2 sm:w-[460px]",
-            "max-h-[calc(100dvh-4.5rem)] sm:max-h-[min(calc(100dvh-8rem),42rem)] overflow-y-auto overscroll-contain",
-            "rounded-xl border border-border bg-bg-elevated shadow-xl overflow-x-hidden animate-ff-pop-in",
+            "fixed left-2 right-2 top-[calc(var(--header-height)+8px)] z-50 w-auto sm:left-auto sm:right-2 sm:w-[460px]",
+            "max-h-[min(calc(100dvh-var(--header-height)-16px),42rem)] overflow-y-auto overscroll-contain",
+            "rounded-xl border border-border bg-bg-elevated shadow-xl overflow-x-hidden origin-top-right animate-ff-pop-in",
           )}
         >
           <div className="flex items-center justify-between gap-3 border-b border-border bg-bg-tertiary px-5 py-3.5">

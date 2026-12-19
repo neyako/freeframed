@@ -12,8 +12,8 @@ export default function AuthLayout({
 }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-bg-primary px-4 py-10">
-      <div className="w-full max-w-[320px] space-y-6">
-        <h1 className="text-[15px]">
+      <div className="auth-page w-full max-w-[352px] space-y-8 [&_input]:h-10 [&_h2]:text-2xl [&_h2]:tracking-tight">
+        <h1 className="text-[18px]">
           <Wordmark />
         </h1>
         {children}

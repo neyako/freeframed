@@ -5,7 +5,6 @@ import {
   Pencil,
   Paperclip,
   X,
-  Send,
   Smile,
   Clock,
   ChevronLeft,
@@ -22,7 +21,7 @@ import {
   Film,
   Check,
 } from "lucide-react";
-import { cn, isSendEnter } from "@/lib/utils";
+import { cn, formatTime, isSendEnter } from "@/lib/utils";
 import { Timecode, TimecodeRange } from "@/components/shared/timecode";
 import { useReviewStore, useFormatPosition } from "@/stores/review-store";
 import { useReview } from "./review-provider";
@@ -234,13 +233,16 @@ function PlayheadTimecodeBadge({
   setRangeStart: (t: number) => void;
 }) {
   const playheadTime = useReviewStore((s) => s.playheadTime);
-  const formatPosition = useFormatPosition();
+  const { shareToken } = useReview();
+  const formatEditorPosition = useFormatPosition();
+  const formatPosition = shareToken ? formatTime : formatEditorPosition;
 
   return (
     <span
       className={cn(
-        "self-start flex items-center gap-1.5 whitespace-nowrap font-mono text-[12px] tabular-nums leading-5 select-none",
+        "composer-time self-start flex items-center gap-1.5 whitespace-nowrap font-mono text-[12px] tabular-nums leading-5 select-none",
         rangeStart !== null || rangeEnd !== null ? "text-accent" : "text-text-secondary",
+        rangeStart === null && rangeEnd === null && !playheadTime && "review-desktop",
       )}
     >
       {rangeStart !== null || rangeEnd !== null ? (
@@ -265,13 +267,18 @@ function PlayheadTimecodeBadge({
       ) : (
         <>
           {playheadTime > 0 ? (
-            <Timecode value={formatPosition(playheadTime)} />
+            shareToken ? formatTime(playheadTime) : (
+              <>
+                <span className="review-phone">{formatTime(playheadTime)}</span>
+                <span className="review-desktop"><Timecode value={formatPosition(playheadTime)} /></span>
+              </>
+            )
           ) : (
             <span className="font-sans">Whole video</span>
           )}
           <button
             onClick={() => setRangeStart(playheadTime)}
-            className="ml-0.5 text-text-tertiary hover:text-text-primary transition-colors relative after:absolute after:-inset-2.5 after:content-['']"
+            className="review-desktop ml-0.5 text-text-tertiary hover:text-text-primary transition-colors relative after:absolute after:-inset-2.5 after:content-['']"
             title="Set range start (I)"
           >
             <Plus className="h-3 w-3" />
@@ -429,6 +436,7 @@ export function CommentInput({
   // Cuts are a member tool on timed media; guests and replies only comment.
   // The I/O range (either end may follow the playhead until it's marked)
   const rangeActive = rangeStart !== null || rangeEnd !== null;
+  const canAttachTime = playheadSignal > 0 || rangeActive;
   const markedRange = (() => {
     if (!hasTimecode || !timecodeAttached || !rangeActive) return null;
     const inPoint = rangeStart ?? playheadSignal;
@@ -515,6 +523,7 @@ export function CommentInput({
   React.useEffect(() => {
     if (!isCut) return;
     function handleEnter(e: KeyboardEvent) {
+      if (textareaRef.current?.closest("[hidden]") || textareaRef.current?.closest("aside")?.querySelector(".reply-composer")) return;
       if (e.key !== "Enter" || e.defaultPrevented || e.repeat || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
       const target = e.target as HTMLElement;
       if (
@@ -614,9 +623,10 @@ export function CommentInput({
 
   return (
     <div
+      data-drawing={isDrawingMode || undefined}
+      data-active={!!(body || pendingFiles.length || hasAnnotation || rangeActive || visDropdownOpen) || undefined}
       className={cn(
-        // Focus lights the tray's top edge instead of drawing another box
-        "border-t border-border bg-bg-secondary shrink-0 transition-colors duration-100 focus-within:border-border-focus",
+        "review-composer shrink-0 rounded-lg border border-border bg-bg-tertiary transition-colors focus-within:border-border-focus",
         className,
       )}
     >
@@ -634,7 +644,7 @@ export function CommentInput({
       )}
 
       {/* Input area: the text sits right on the tray, no box inside a box */}
-      <div className="px-4 pt-2.5 pb-1">
+      <div className="composer-field min-w-0 px-3 pt-2.5 pb-1">
         <div
           className="relative"
           onDragOver={(e) => {
@@ -653,8 +663,9 @@ export function CommentInput({
           }}
         >
           <div
+            data-range={(rangeActive && timecodeAttached) || undefined}
             className={cn(
-              "flex flex-col rounded-sm",
+              "composer-text flex flex-col rounded-sm",
               dragOver && "outline-dashed outline-1 outline-text-secondary bg-bg-hover",
             )}
           >
@@ -671,16 +682,13 @@ export function CommentInput({
             <textarea
               ref={textareaRef}
               className="block w-full resize-none overflow-y-auto bg-transparent px-0 py-1.5 text-[16px] leading-normal text-text-primary placeholder:text-text-tertiary focus:outline-none max-h-[35vh] md:max-h-[45vh] md:text-[14px]"
+              aria-label="Add a comment"
               placeholder={
-                replyToId
+                visibilityLocked ? "Add a comment…" : replyToId
                   ? "Reply…"
                   : isCut
                     ? "Why cut this? (optional)"
-                    : hasTimecode && timecodeAttached && (playheadSignal > 0 || rangeActive)
-                      ? "Note at this frame"
-                      : hasTimecode
-                        ? "Note on the whole video"
-                        : "Leave a note"
+                    : "Add a comment…"
               }
               value={body}
               onChange={handleTextChange}
@@ -762,10 +770,10 @@ export function CommentInput({
       </div>
 
       {/* Bottom toolbar */}
-      <div className="px-4 pb-3">
+      <div className="composer-actions px-2 pb-2">
         {canAnnotate && isDrawingMode ? (
           /* ─── Drawing toolbar ─── */
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               onClick={() => exitDrawingMode()}
               className="h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary transition-colors"
@@ -830,14 +838,14 @@ export function CommentInput({
           </div>
         ) : (
           /* ─── Default toolbar (Frame.io style) ─── */
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1">
+          <div className="composer-default flex flex-wrap items-center justify-between gap-y-1">
+            <div data-note-tools className="flex items-center gap-1" onMouseDown={e => e.preventDefault()}>
               {/* Timecode attach toggle — for video/audio */}
               {hasTimecode && (
                 <button
                   className={cn(
                     "h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 flex items-center justify-center rounded-md transition-colors",
-                    timecodeAttached
+                    canAttachTime && timecodeAttached
                       ? "text-text-primary bg-bg-hover"
                       : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                   )}
@@ -845,11 +853,27 @@ export function CommentInput({
                     setTimecodeAttached((p) => !p);
                     clearRange();
                   }}
-                  title={
-                    timecodeAttached ? "Detach timecode" : "Attach timecode"
-                  }
+                  disabled={!canAttachTime}
+                  aria-pressed={canAttachTime && timecodeAttached}
+                  title={!canAttachTime ? "Whole video" : timecodeAttached ? "Detach timecode" : "Attach timecode"}
                 >
                   <Clock className="h-4 w-4" />
+                </button>
+              )}
+
+              {hasTimecode && !rangeActive && (
+                <button
+                  type="button"
+                  className="review-phone h-9 px-2 text-xs font-medium text-text-secondary"
+                  aria-label="Start time range"
+                  onClick={() => {
+                    pauseVideo();
+                    setTimecodeAttached(true);
+                    setRangeStart(useReviewStore.getState().playheadTime);
+                    textareaRef.current?.blur();
+                  }}
+                >
+                  Range
                 </button>
               )}
 
@@ -862,7 +886,10 @@ export function CommentInput({
                       ? "text-text-primary bg-bg-hover"
                       : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                   )}
-                  onClick={() => toggleDrawingMode()}
+                  onClick={() => {
+                    textareaRef.current?.blur();
+                    toggleDrawingMode();
+                  }}
                   title="Draw annotation"
                 >
                   <Pencil className="h-4 w-4" />
@@ -870,7 +897,7 @@ export function CommentInput({
               )}
 
               {/* Emoji */}
-              <div className="relative" ref={emojiRef}>
+              <div className={cn("review-desktop relative", visibilityLocked && "hidden")} ref={emojiRef}>
                 <button
                   className="h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
                   title="Add emoji"
@@ -924,15 +951,16 @@ export function CommentInput({
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="composer-send flex items-center gap-2">
               {/* Who sees the note: the team only, or guests on share links too.
                   Guests can't choose, so they get no control at all. */}
               {!visibilityLocked && (
-                <div className="relative" ref={visRef}>
+                <div className="composer-visibility relative" ref={visRef}>
                   <button
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => setVisDropdownOpen((p) => !p)}
                     className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-[12px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
-                    title="Who can see this note"
+                    data-visibility title="Who can see this note"
                   >
                     {commentVisibility === "internal" ? (
                       <Lock className="h-3 w-3" />
@@ -983,16 +1011,15 @@ export function CommentInput({
                   onClick={handleSubmit}
                   disabled={!canSubmit || submitting}
                   className={cn(
-                    "inline-flex h-7 min-w-7 pointer-coarse:h-9 pointer-coarse:min-w-9 items-center justify-center rounded-md bg-text-primary text-text-inverse hover:opacity-90 disabled:opacity-25 disabled:cursor-not-allowed transition-opacity",
+                    "ff-button post-button",
                     uploadPercent !== null && "px-1.5 disabled:opacity-100",
                   )}
                   title="Send (Enter)"
+                  aria-label="Post comment"
                 >
                   {uploadPercent !== null ? (
                     <span className="font-mono text-[10px] tabular-nums">{uploadPercent}%</span>
-                  ) : (
-                    <Send className="h-3.5 w-3.5" />
-                  )}
+                  ) : "Post"}
                 </button>
               )}
             </div>

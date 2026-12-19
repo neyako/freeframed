@@ -29,10 +29,9 @@ describe('MobileNav', () => {
     render(<MobileNav onSearchOpen={vi.fn()} />)
 
     expect(screen.getByText('Review')).toBeInTheDocument()
-    expect(screen.getByText('Projects')).toBeInTheDocument()
     expect(screen.getByText('Search')).toBeInTheDocument()
     expect(screen.getByText('Uploads')).toBeInTheDocument()
-    expect(screen.getByText('Profile')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/projects')
   })
 
   it('opens search from the Search tab', () => {

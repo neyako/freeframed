@@ -3,7 +3,9 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import { ToastProvider } from "@/components/shared/toast";
 import { ThemeInitializer } from "@/components/shared/theme-initializer";
 import { BrandingInitializer } from "@/components/shared/branding-initializer";
+import "@/components/affect/styles.css";
 import "./globals.css";
+import "./motion.css";
 
 const inter = Inter({
   subsets: ["latin", "vietnamese"],
