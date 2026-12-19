@@ -59,6 +59,7 @@ export function CutSummary({ comments, duration, target, onTargetChange }: CutSu
   const [customOpen, setCustomOpen] = React.useState(false)
   const [customText, setCustomText] = React.useState('')
 
+  const cutLabel = `after cuts · ${formatTime(duration)} original`
   const delta = target !== null ? target - after : null
   const preset = TARGET_PRESETS.find((p) => p.seconds === target)
   const targetLabel = target === null ? 'Set duration target' : `${preset?.label ?? 'Target'} ${formatTime(target)}`
@@ -147,18 +148,14 @@ export function CutSummary({ comments, duration, target, onTargetChange }: CutSu
     <div className="cut-summary shrink-0">
       {cuts.length > 0 && (
         <span className="review-phone text-xs tabular-nums text-text-secondary">
-          {formatTime(shownAfter)} after cuts · {formatTime(duration)} original
+          {formatTime(shownAfter)} {cutLabel}
         </span>
       )}
       <div className="review-desktop px-2 py-2">
         <div className="flex items-baseline gap-2">
           <span className="font-mono text-[13px] font-medium tabular-nums text-text-primary">{formatTime(shownAfter)}</span>
           <span className="min-w-0 truncate text-[12.5px] text-text-tertiary">
-            {cuts.length === 0
-              ? 'runtime'
-              : target === null
-                ? `after cuts, from ${formatTime(duration)}`
-                : `from ${formatTime(duration)}`}
+            {cuts.length ? cutLabel : 'runtime'}
           </span>
           <div className="ml-auto flex shrink-0 items-baseline gap-3">
             {delta !== null && (

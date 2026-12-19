@@ -23,8 +23,8 @@ function resizePreview(preview: HTMLElement, update: () => void) {
   if (!stage || !frame || !controls || !stage.animate) return update()
 
   const before = frame.getBoundingClientRect()
-  const bar = controls.getBoundingClientRect()
   const rows = Array.from(preview.querySelectorAll('.review-transport, .cut-summary'))
+  const bounds = rows.map(row => ({ row, bar: row.getBoundingClientRect() }))
   for (const el of [stage, ...rows]) {
     el.getAnimations().filter(a => a.id === resize.id).forEach(a => a.cancel())
   }
@@ -35,16 +35,17 @@ function resizePreview(preview: HTMLElement, update: () => void) {
   if (!before.width || !after.width) return
   const x = before.left - after.left + (before.width - after.width) / 2
   const y = before.top - after.top + (before.height - after.height) / 2
-  const target = controls.getBoundingClientRect()
-  const dy = bar.top - target.top
 
   stage.animate([
     { transform: `translate(${x}px, ${y}px) scale(${before.width / after.width})` },
     { transform: 'none' },
   ], resize)
-  for (const row of rows) {
+  for (const { row, bar } of bounds) {
+    const target = row.getBoundingClientRect()
+    if (!bar.width || !target.width) continue
+    const dx = row === controls ? x : bar.left - target.left
     row.animate([
-      { translate: `0 ${dy}px`, width: `${bar.width}px` },
+      { translate: `${dx}px ${bar.top - target.top}px`, width: `${bar.width}px` },
       { translate: 'none', width: `${target.width}px` },
     ], resize)
   }

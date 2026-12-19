@@ -595,32 +595,6 @@ function CommentItem({
               />
             </div>
 
-            {/* Cut toggle: range comments only; always shown once it's a cut */}
-            {onToggleCut && isRange && (
-              <button
-                className={cn(
-                  "order-last h-6 w-6 flex items-center justify-center rounded-full disabled:opacity-50 pointer-coarse:h-8 pointer-coarse:w-8",
-                  comment.is_cut
-                    ? "text-accent hover:bg-bg-tertiary"
-                    : cn("text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100", touchActions),
-                )}
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  setTogglingCut(true);
-                  try {
-                    await onToggleCut(comment.id);
-                  } finally {
-                    setTogglingCut(false);
-                  }
-                }}
-                disabled={togglingCut}
-                title={comment.is_cut ? "Not a cut" : "Mark as cut"}
-                aria-label={comment.is_cut ? "Not a cut" : "Mark as cut"}
-              >
-                <Scissors className="h-3.5 w-3.5" />
-              </button>
-            )}
-
             {/* Resolve: a quiet outline check once resolved (click to reopen); on hover while open */}
             {comment.resolved ? (
               <button
@@ -645,34 +619,60 @@ function CommentItem({
           </div>
           {comment.timecode_start !== null &&
             comment.timecode_start !== undefined && (
-              <button
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums transition-colors",
-                  "ml-auto rounded-sm bg-bg-hover px-1.5 py-1 text-text-secondary hover:text-text-primary",
+              <div className={cn("ml-auto inline-flex shrink-0 items-center", comment.is_cut && "cut-time")}>
+                {onToggleCut && isRange && (
+                  <button
+                    className={cn(
+                      "h-6 w-6 flex items-center justify-center rounded-full disabled:opacity-50 pointer-coarse:h-8 pointer-coarse:w-8",
+                      comment.is_cut
+                        ? "text-accent hover:bg-bg-tertiary"
+                        : cn("text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100", touchActions),
+                    )}
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      setTogglingCut(true);
+                      try {
+                        await onToggleCut(comment.id);
+                      } finally {
+                        setTogglingCut(false);
+                      }
+                    }}
+                    disabled={togglingCut}
+                    title={comment.is_cut ? "Not a cut" : "Mark as cut"}
+                    aria-label={comment.is_cut ? "Not a cut" : "Mark as cut"}
+                  >
+                    <Scissors className="h-3.5 w-3.5" />
+                  </button>
                 )}
-                onClick={(e) => {
-                  // The row's own click would seek again
-                  e.stopPropagation();
-                  seekTo(comment.timecode_start!, true);
-                  setFocusedCommentId(comment.id);
-                  if (comment.annotation) {
-                    setActiveAnnotation(comment.annotation.drawing_data);
-                  }
-                }}
-                title="Jump to timecode"
-              >
-                {comment.is_cut && !onToggleCut && <Scissors className="h-3 w-3 text-accent" />}
-                <span className={guest ? undefined : "review-phone"}>
-                  {formatTime(comment.timecode_start)}{isRange && `–${formatTime(comment.timecode_end!)}`}
-                </span>
-                {!guest && (
-                  <span className="review-desktop" title={isRange ? formatSpan(comment.timecode_end! - comment.timecode_start) : undefined}>
-                    {isRange
-                      ? <TimecodeRange start={formatPosition(comment.timecode_start)} end={formatPosition(comment.timecode_end!)} />
-                      : <Timecode value={formatPosition(comment.timecode_start)} />}
+                <button
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums transition-colors",
+                    "rounded-sm bg-bg-hover px-1.5 py-1 text-text-secondary hover:text-text-primary",
+                  )}
+                  onClick={(e) => {
+                    // The row's own click would seek again
+                    e.stopPropagation();
+                    seekTo(comment.timecode_start!, true);
+                    setFocusedCommentId(comment.id);
+                    if (comment.annotation) {
+                      setActiveAnnotation(comment.annotation.drawing_data);
+                    }
+                  }}
+                  title="Jump to timecode"
+                >
+                  {comment.is_cut && !onToggleCut && <Scissors className="h-3 w-3 text-accent" />}
+                  <span className={guest ? undefined : "review-phone"}>
+                    {formatTime(comment.timecode_start)}{isRange && `–${formatTime(comment.timecode_end!)}`}
                   </span>
-                )}
-              </button>
+                  {!guest && (
+                    <span className="review-desktop" title={isRange ? formatSpan(comment.timecode_end! - comment.timecode_start) : undefined}>
+                      {isRange
+                        ? <TimecodeRange start={formatPosition(comment.timecode_start)} end={formatPosition(comment.timecode_end!)} />
+                        : <Timecode value={formatPosition(comment.timecode_start)} />}
+                    </span>
+                  )}
+                </button>
+              </div>
             )}
         </div>
 

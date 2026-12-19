@@ -436,6 +436,7 @@ export function CommentInput({
   // Cuts are a member tool on timed media; guests and replies only comment.
   // The I/O range (either end may follow the playhead until it's marked)
   const rangeActive = rangeStart !== null || rangeEnd !== null;
+  const canAttachTime = playheadSignal > 0 || rangeActive;
   const markedRange = (() => {
     if (!hasTimecode || !timecodeAttached || !rangeActive) return null;
     const inPoint = rangeStart ?? playheadSignal;
@@ -843,7 +844,7 @@ export function CommentInput({
                 <button
                   className={cn(
                     "h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 flex items-center justify-center rounded-md transition-colors",
-                    timecodeAttached
+                    canAttachTime && timecodeAttached
                       ? "text-text-primary bg-bg-hover"
                       : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                   )}
@@ -851,9 +852,9 @@ export function CommentInput({
                     setTimecodeAttached((p) => !p);
                     clearRange();
                   }}
-                  title={
-                    timecodeAttached ? "Detach timecode" : "Attach timecode"
-                  }
+                  disabled={!canAttachTime}
+                  aria-pressed={canAttachTime && timecodeAttached}
+                  title={!canAttachTime ? "Whole video" : timecodeAttached ? "Detach timecode" : "Attach timecode"}
                 >
                   <Clock className="h-4 w-4" />
                 </button>

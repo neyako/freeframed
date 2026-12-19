@@ -58,6 +58,26 @@ describe("CommentInput range comments", () => {
     });
   });
 
+  it("shows the clock as inactive at zero unless a range is marked", () => {
+    setup();
+    const clock = screen.getByRole("button", { name: "Whole video" });
+
+    expect(clock).toBeDisabled();
+    expect(clock).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(screen.getByTitle("Set range start (I)"));
+    expect(clock).toBeEnabled();
+    expect(clock).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByTitle("Clear range"));
+    setPlayhead(4);
+    expect(clock).toBeEnabled();
+    expect(clock).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(clock);
+    expect(clock).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("submits point comment when no range set (existing behavior)", async () => {
     const onSubmit = setup();
     setPlayhead(12);

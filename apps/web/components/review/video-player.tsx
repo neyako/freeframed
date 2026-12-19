@@ -403,7 +403,7 @@ export function VideoPlayer({
           Popover triggers (aria-expanded) keep normal focus, so Enter while
           their popover is open stays with them instead of adding a cut. */}
       <div
-        className="review-transport relative flex shrink-0 items-center"
+        className="review-transport flex items-center"
         onMouseDown={(e) => {
           const button = (e.target as HTMLElement).closest("button");
           if (!button || button.hasAttribute("aria-expanded")) return;
@@ -516,7 +516,7 @@ export function VideoPlayer({
           )}
         </div>
         {cuts.length > 0 && (
-          <div className="timeline-choice flex rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
+          <div className="timeline-choice flex shrink-0 rounded-md border border-border text-[12px] overflow-hidden" role="group" aria-label="Timeline">
             {([false, true] as const).map((edit) => (
               <button
                 key={String(edit)}
