@@ -531,8 +531,8 @@ function CommentItem({
         <span className="cut-hatch absolute left-0 inset-y-3 w-[3px]" aria-hidden />
       )}
       <div className={cn("min-w-0", depth > 0 && "py-2")}>
-        <div className="relative flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-          <div className="flex min-w-0 flex-[1_1_92px] items-center gap-2">
+        <div className="relative flex min-h-6 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+          <div className="flex min-w-0 max-w-max flex-[1_1_92px] items-center gap-2">
             <ThreadAuthor name={authorName} src={avatarUrl} own={isOwn} createdAt={comment.created_at} />
           </div>
           {comment.annotation && (
@@ -619,7 +619,7 @@ function CommentItem({
           </div>
           {comment.timecode_start !== null &&
             comment.timecode_start !== undefined && (
-              <div className={cn("ml-auto inline-flex shrink-0 items-center", comment.is_cut && "cut-time")}>
+              <div className={cn("inline-flex shrink-0 items-center", comment.is_cut && "cut-time")}>
                 {onToggleCut && isRange && (
                   <button
                     className={cn(
