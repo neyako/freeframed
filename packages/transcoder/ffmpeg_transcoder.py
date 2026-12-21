@@ -267,6 +267,8 @@ class FFmpegTranscoder:
 
     def _upload_directory(self, source_dir: Path, s3_prefix: str) -> list[str]:
         """Upload every file under `source_dir` to `s3_prefix`, several at a time.
+        The master playlist goes last, so it never lists a rendition whose files
+        are missing.
 
         boto3 clients are thread-safe and HLS segments are far below the
         multipart threshold, so each upload_file is one plain PUT. list() drains
@@ -286,8 +288,11 @@ class FFmpegTranscoder:
             )
             return s3_key
 
-        with ThreadPoolExecutor(max_workers=min(_UPLOAD_THREADS, len(files))) as pool:
-            return list(pool.map(upload, files))
+        media = [f for f in files if f.name != "master.m3u8"]
+        masters = [f for f in files if f.name == "master.m3u8"]
+        with ThreadPoolExecutor(max_workers=_UPLOAD_THREADS) as pool:
+            uploaded = list(pool.map(upload, media))
+        return uploaded + [upload(f) for f in masters]
 
     def transcode(
         self,
@@ -368,8 +373,10 @@ class FFmpegTranscoder:
                     fps=(meta.fps or None) if meta else None,
                 )
 
+            published = False
             if on_playable and remux_eligible and len(qualities) > 1:
-                if self._publish_source_copy(input_url, work_dir, job, has_audio, copy_audio):
+                published = self._publish_source_copy(input_url, work_dir, job, has_audio, copy_audio)
+                if published:
                     thumbnail_key = self._publish_thumbnail(input_url, work_dir, job, duration)
                     on_playable(result())
                     progress_callback = None
@@ -392,14 +399,13 @@ class FFmpegTranscoder:
                     if initial_hw_decode:
                         attempts.append((backend, True, f"{backend}-copy-top-full-hw", True))
                     attempts.append((backend, False, f"{backend}-copy-top", True))
-            if backend in ("vaapi", "nvenc", "qsv"):
-                hw_attempts = [
-                    (backend, True, f"{backend}-full-hw", False),
-                    (backend, False, f"{backend}-hwupload", False),
-                    ("software", False, "software", False),
-                ]
-                attempts.extend(hw_attempts[0 if initial_hw_decode else 1:])
-            else:
+                    if backend != "software":
+                        attempts.append(("software", False, "software-copy-top", True))
+            if not published:
+                if backend in ("vaapi", "nvenc", "qsv"):
+                    if initial_hw_decode:
+                        attempts.append((backend, True, f"{backend}-full-hw", False))
+                    attempts.append((backend, False, f"{backend}-hwupload", False))
                 attempts.append(("software", False, "software", False))
 
             for attempt_index, (attempt_backend, hw_decode, mode_name, copy_top_video) in enumerate(attempts):

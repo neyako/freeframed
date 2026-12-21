@@ -30,7 +30,7 @@ def _source(tmp_path: Path) -> Path:
     source = tmp_path / "source.mp4"
     subprocess.run(
         ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=9", "-f", "lavfi", "-i", "sine=d=9",
-         "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-pix_fmt", "yuv420p", "-c:a", "aac", str(source)],
+         "-c:v", "libx264", "-preset", "ultrafast", "-g", "75", "-pix_fmt", "yuv420p", "-c:a", "aac", str(source)],
         check=True, capture_output=True,
     )
     return source
@@ -70,6 +70,21 @@ def test_source_copy_is_published_before_the_lower_renditions(tmp_path):
     source_rendition = {key: data for key, data in published.items() if key.startswith("p/0/")}
     assert source_rendition == {key: data for key, data in store.objects.items() if key.startswith("p/0/")}
     assert _first_video_pts(store.objects["p/0/seg_001.ts"]) == _first_video_pts(store.objects["p/1/seg_001.ts"])
+
+
+@needs_ffmpeg
+def test_a_broken_gpu_never_replaces_the_published_source_copy(tmp_path):
+    store = _DiskStore(_source(tmp_path))
+    published: dict[str, bytes] = {}
+    transcoder = FFmpegTranscoder(store, "bucket", hwaccel="vaapi", vaapi_device=str(tmp_path / "no-gpu"))
+
+    final = transcoder.transcode(_job(), on_playable=lambda _result: published.update(store.objects))
+
+    assert final.success
+    assert store.objects["p/master.m3u8"].count(b"#EXT-X-STREAM-INF") == 2
+    assert {key: store.objects[key] for key in published if key.startswith("p/0/")} == {
+        key: data for key, data in published.items() if key.startswith("p/0/")
+    }
 
 
 @needs_ffmpeg

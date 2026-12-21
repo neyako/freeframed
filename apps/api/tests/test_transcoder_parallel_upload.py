@@ -46,7 +46,7 @@ def test_uploads_every_file_with_its_prefix_and_overlaps_the_puts(tmp_path):
     keys = FFmpegTranscoder(s3, "bucket")._upload_directory(tmp_path, "processed/a/v1")
 
     assert sorted(s3.keys) == keys
-    assert "processed/a/v1/master.m3u8" in keys
+    assert s3.keys[-1] == "processed/a/v1/master.m3u8"
     assert "processed/a/v1/0/seg_011.ts" in keys
     assert len(keys) == 14
     assert s3.peak > 1  # a serial loop would never exceed one
@@ -54,9 +54,12 @@ def test_uploads_every_file_with_its_prefix_and_overlaps_the_puts(tmp_path):
 
 def test_a_failed_upload_fails_the_transcode(tmp_path):
     _hls_tree(tmp_path)
+    s3 = _FakeS3(fail_on="seg_005")
 
     with pytest.raises(RuntimeError, match="PUT refused"):
-        FFmpegTranscoder(_FakeS3(fail_on="seg_005"), "bucket")._upload_directory(tmp_path, "p")
+        FFmpegTranscoder(s3, "bucket")._upload_directory(tmp_path, "p")
+
+    assert "p/master.m3u8" not in s3.keys
 
 
 def test_an_empty_directory_uploads_nothing(tmp_path):
