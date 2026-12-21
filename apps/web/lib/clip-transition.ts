@@ -76,18 +76,18 @@ export function openClip(asset: AssetResponse, navigate: () => void) {
   const tile = findTile(asset.id)
   opened = { asset, scrollTop: (tile && findScroller(tile)?.scrollTop) ?? 0, reviewed: false }
 
-  if (asset.latest_version?.processing_status === 'ready') {
+  const ready = asset.latest_version?.processing_status === 'ready'
+  if (ready && asset.latest_version) {
     const { setCurrentAsset, setCurrentVersion } = useReviewStore.getState()
     setCurrentAsset(asset)
     setCurrentVersion(asset.latest_version)
   }
 
-  play('open', asset.asset_type === 'video' ? tile : null, navigate)
+  play('open', ready && asset.asset_type === 'video' ? tile : null, navigate)
 }
 
 export function closeClip(id: string, navigate: () => void) {
-  if (running) return
-  play('close', openedAsset(id) ? findFrame() : null, navigate)
+  play('close', !running && openedAsset(id) ? findFrame() : null, navigate)
 }
 
 export function reviewArrived() {

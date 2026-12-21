@@ -529,10 +529,13 @@ button.video-resolution { color: var(--text-primary); display: inline-flex; alig
 }
 
 .target-option input:focus { outline: 1px solid var(--border-focus); }
-[role="menu"]:has(input:focus) [role="menuitem"] { pointer-events: none; }
-[role="menu"]:has(input:focus) .target-option :is(input, button) { pointer-events: auto; }
 
-@media (max-width: 767px), (max-width: 1100px) and (min-height: 521px) {
+@media (hover: hover) {
+  [role="menu"]:has(input:focus) [role="menuitem"] { pointer-events: none; }
+  [role="menu"]:has(input:focus) .target-option :is(input, button) { pointer-events: auto; }
+}
+
+@media (max-width: 767px), (max-width: 1100px) and (min-height: 521px), (min-width: 961px) and (max-width: 1100px) {
   .review-video:has(.timeline-row) { --toolbar-height: 92px; }
   .review-transport:has(.timeline-row) { flex-wrap: wrap; row-gap: 0; }
   .timeline-row { order: 1; flex-basis: 100%; margin-bottom: 4px; }

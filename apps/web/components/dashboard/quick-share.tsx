@@ -18,6 +18,10 @@ import type { Project } from "@/types";
 
 const QUICK_SHARE_NAME = "Quick Shares";
 
+function hasFiles(event: DragEvent): boolean {
+  return event.dataTransfer?.types.includes("Files") ?? false;
+}
+
 export function QuickShare({ disabled = false }: { disabled?: boolean }) {
   const inputRef = React.useRef<HTMLInputElement>(null);
   const projectRequestRef = React.useRef<Promise<Project> | null>(null);
@@ -25,7 +29,7 @@ export function QuickShare({ disabled = false }: { disabled?: boolean }) {
   const [projectError, setProjectError] = React.useState<string | null>(null);
   const [uploadId, setUploadId] = React.useState<string | null>(null);
   const [fileError, setFileError] = React.useState<string | null>(null);
-  // "video" while a video is dragged over the zone, "other" for anything else
+  // "video" while a video is dragged over the page, "other" for anything else
   const [dragKind, setDragKind] = React.useState<"video" | "other" | null>(null);
   const dragDepth = React.useRef(0);
   const { files, startUpload } = useUploadStore();
@@ -57,13 +61,6 @@ export function QuickShare({ disabled = false }: { disabled?: boolean }) {
     return projectRequestRef.current;
   }, [project]);
 
-  React.useEffect(() => {
-    void ensureQuickShareProject().catch((err: unknown) => {
-      if (err instanceof Error) return;
-      throw err;
-    });
-  }, [ensureQuickShareProject]);
-
   async function handleFile(file: File | null) {
     if (!file || disabled) return;
     if (!file.type.startsWith("video/")) {
@@ -87,12 +84,13 @@ export function QuickShare({ disabled = false }: { disabled?: boolean }) {
     setUploadId(nextUploadId);
   }
 
-  function handleDragEnter(event: React.DragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer.types.includes("Files")) return;
+  function handleDragEnter(event: DragEvent) {
+    if (!hasFiles(event)) return;
     event.preventDefault();
+    if (disabled) return;
     dragDepth.current += 1;
     // File names aren't readable until drop, but item MIME types are
-    const item = Array.from(event.dataTransfer.items).find((i) => i.kind === "file");
+    const item = Array.from(event.dataTransfer?.items ?? []).find((i) => i.kind === "file");
     setDragKind(!item || item.type.startsWith("video/") || item.type === "" ? "video" : "other");
   }
 
@@ -101,12 +99,30 @@ export function QuickShare({ disabled = false }: { disabled?: boolean }) {
     if (dragDepth.current === 0) setDragKind(null);
   }
 
-  function handleDrop(event: React.DragEvent<HTMLDivElement>) {
+  function handleDragOver(event: DragEvent) {
+    if (hasFiles(event)) event.preventDefault();
+  }
+
+  function handleDrop(event: DragEvent) {
+    if (!hasFiles(event)) return;
     event.preventDefault();
     dragDepth.current = 0;
     setDragKind(null);
-    void handleFile(event.dataTransfer.files[0] ?? null);
+    void handleFile(event.dataTransfer?.files[0] ?? null);
   }
+
+  React.useEffect(() => {
+    window.addEventListener("dragenter", handleDragEnter);
+    window.addEventListener("dragover", handleDragOver);
+    window.addEventListener("dragleave", handleDragLeave);
+    window.addEventListener("drop", handleDrop);
+    return () => {
+      window.removeEventListener("dragenter", handleDragEnter);
+      window.removeEventListener("dragover", handleDragOver);
+      window.removeEventListener("dragleave", handleDragLeave);
+      window.removeEventListener("drop", handleDrop);
+    };
+  });
 
   const progress = activeUpload ? getUploadDisplayProgress(activeUpload) : undefined;
   const uploadError =
@@ -129,10 +145,6 @@ export function QuickShare({ disabled = false }: { disabled?: boolean }) {
       <div
         data-drop-zone
         data-drag={dragKind ?? undefined}
-        onDragEnter={handleDragEnter}
-        onDragOver={(event) => event.preventDefault()}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
         className={cn(
           "wall-tile flex flex-col items-center justify-center gap-2 border border-dashed border-border-strong text-center transition-[color,background-color,border-color,opacity] hover:border-text-tertiary focus-within:border-border-focus",
           disabled && "pointer-events-none opacity-40",

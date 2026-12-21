@@ -439,7 +439,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               <IconButton icon={<MoreHorizontal />} label="File actions" />
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content align="end" sideOffset={8} className={cn(menuContentClass, 'w-[252px]')}>
+              <DropdownMenu.Content align="end" sideOffset={8} className={cn(menuContentClass, 'max-h-[var(--radix-dropdown-menu-content-available-height)] w-[252px] overflow-y-auto')}>
                 <DropdownMenu.Item className={cn(menuItemClass, 'lg:hidden')} onSelect={() => versionFileInputRef.current?.click()}>
                   <FilePlus2 /> Upload new version
                 </DropdownMenu.Item>
