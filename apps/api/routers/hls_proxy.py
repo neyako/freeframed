@@ -203,6 +203,9 @@ def _fetch_manifest(s3_key: str) -> str:
         logger.error("Failed to fetch HLS manifest %s: %s", s3_key, e)
         raise HTTPException(status_code=404, detail="Manifest not found")
 
+    if posixpath.basename(s3_key) == "master.m3u8":
+        return content
+
     with _manifest_cache_lock:
         _manifest_cache[s3_key] = content
         _manifest_cache.move_to_end(s3_key)

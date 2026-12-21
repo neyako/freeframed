@@ -157,14 +157,10 @@ def process_asset(self, asset_id: str, version_id: str):
             elif asset.asset_type == AssetType.image:
                 _process_image(db, asset, version, media_file, s3, output_prefix)
 
-            version.processing_status = ProcessingStatus.ready
-            db.commit()
-
-            # Publish SSE event (best-effort)
-            _publish_event(str(asset.project_id), "transcode_complete", {
-                "asset_id": asset_id,
-                "version_id": version_id,
-            })
+            if version.processing_status == ProcessingStatus.ready:
+                db.commit()
+            else:
+                _mark_ready(db, asset, version)
 
         except Exception as exc:  # noqa  # noqa: BROAD_EXCEPT_OK - task boundary retries, then marks failed.
             db.rollback()
@@ -186,6 +182,29 @@ def process_asset(self, asset_id: str, version_id: str):
         if claimed:
             _release_transcode_lock(db, lock_conn, version_uuid)
         db.close()
+
+
+def _mark_ready(db, asset, version) -> None:
+    version.processing_status = ProcessingStatus.ready
+    db.commit()
+    _publish_event(str(asset.project_id), "transcode_complete", {
+        "asset_id": str(asset.id),
+        "version_id": str(version.id),
+    })
+
+
+def _save_video_result(media_file, result) -> None:
+    media_file.s3_key_processed = result.hls_prefix
+    if result.thumbnail_key:
+        media_file.s3_key_thumbnail = result.thumbnail_key
+    if result.duration_seconds:
+        media_file.duration_seconds = result.duration_seconds
+    if result.width:
+        media_file.width = result.width
+    if result.height:
+        media_file.height = result.height
+    if result.fps:
+        media_file.fps = result.fps
 
 
 def _process_video(db, asset, version, media_file, s3, output_prefix):
@@ -212,7 +231,11 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
             "percent": int(percent),
         })
 
-    result = transcoder.transcode(job, progress_callback=_on_progress)
+    def _on_playable(result):
+        _save_video_result(media_file, result)
+        _mark_ready(db, asset, version)
+
+    result = transcoder.transcode(job, progress_callback=_on_progress, on_playable=_on_playable)
 
     if result.no_video_stream:
         # Browsers type an audio-only .mp4/.mpg as video/*, which routed it here.
@@ -228,17 +251,7 @@ def _process_video(db, asset, version, media_file, s3, output_prefix):
     if not result.success:
         raise TranscodeProcessingError(result.error)
 
-    media_file.s3_key_processed = result.hls_prefix
-    if result.thumbnail_key:
-        media_file.s3_key_thumbnail = result.thumbnail_key
-    if result.duration_seconds:
-        media_file.duration_seconds = result.duration_seconds
-    if result.width:
-        media_file.width = result.width
-    if result.height:
-        media_file.height = result.height
-    if result.fps:
-        media_file.fps = result.fps
+    _save_video_result(media_file, result)
     db.flush()
 
 

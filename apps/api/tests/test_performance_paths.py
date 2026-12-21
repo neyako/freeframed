@@ -108,19 +108,35 @@ def test_hls_segment_reuses_auth_cache_and_uses_x_accel_redirect() -> None:
     assert resp2.status_code == 200
 
 
-def test_hls_manifest_fetches_s3_once_via_lru_cache() -> None:
-    hls_proxy._manifest_cache.clear()
+def _fake_manifest_store() -> MagicMock:
     body = MagicMock()
-    body.read.return_value = b"#EXTM3U\n0/playlist.m3u8"
+    body.read.return_value = b"#EXTM3U"
     fake_s3 = MagicMock()
     fake_s3.get_object.return_value = {"Body": body}
+    return fake_s3
+
+
+def test_hls_variant_playlist_fetches_s3_once_via_lru_cache() -> None:
+    hls_proxy._manifest_cache.clear()
+    fake_s3 = _fake_manifest_store()
 
     with patch.object(hls_proxy, "get_s3_client", return_value=fake_s3):
-        first = hls_proxy._fetch_manifest("processed/p/v1/master.m3u8")
-        second = hls_proxy._fetch_manifest("processed/p/v1/master.m3u8")
+        first = hls_proxy._fetch_manifest("processed/p/v1/0/playlist.m3u8")
+        second = hls_proxy._fetch_manifest("processed/p/v1/0/playlist.m3u8")
 
-    assert first == second == "#EXTM3U\n0/playlist.m3u8"
+    assert first == second == "#EXTM3U"
     assert fake_s3.get_object.call_count == 1
+
+
+def test_hls_master_playlist_is_never_cached_because_renditions_are_added_later() -> None:
+    hls_proxy._manifest_cache.clear()
+    fake_s3 = _fake_manifest_store()
+
+    with patch.object(hls_proxy, "get_s3_client", return_value=fake_s3):
+        hls_proxy._fetch_manifest("processed/p/v1/master.m3u8")
+        hls_proxy._fetch_manifest("processed/p/v1/master.m3u8")
+
+    assert fake_s3.get_object.call_count == 2
 
 
 def test_batch_presign_parts_authorizes_once(client, mock_db, auth_headers, test_user) -> None:
