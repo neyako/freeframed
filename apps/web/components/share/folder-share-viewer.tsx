@@ -751,8 +751,8 @@ export function FolderShareViewer({
   const openInViewer = appearance?.open_in_viewer !== false
   const sortBy = appearance?.sort_by ?? 'created_at'
   const cardSize = appearance?.card_size ?? 'm'
-  const aspectRatio = appearance?.aspect_ratio ?? 'landscape'
-  const thumbnailScale = appearance?.thumbnail_scale ?? 'fill'
+  const aspectRatio = appearance?.aspect_ratio ?? 'portrait'
+  const thumbnailScale = appearance?.thumbnail_scale ?? 'fit'
   const showCardInfo = appearance?.show_card_info !== false
   // Only override data-theme for non-default saved light links; the DB column
   // default is "dark", so leaving dark untouched preserves the viewer's own theme.
@@ -773,7 +773,7 @@ export function FolderShareViewer({
     aspectRatio === 'square'
       ? 'aspect-square'
       : aspectRatio === 'portrait'
-      ? 'aspect-[3/4]'
+      ? 'aspect-[9/16]'
       : 'aspect-[16/10]'
 
   React.useEffect(() => {

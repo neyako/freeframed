@@ -279,7 +279,7 @@ export function AssetGrid({
       ) : layout === 'grid' && filtered.length > 0 ? (
         <div className={cn('flex flex-wrap gap-x-3 gap-y-4', showFolders && 'mt-2')}>
           {filtered.map((asset) => {
-            const aspect = mediaAspect(asset)
+            const aspect = mediaAspect(asset, asset.asset_type === 'video' ? 9 / 16 : undefined)
             return (
             <div
               key={asset.id}

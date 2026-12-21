@@ -22,6 +22,8 @@ interface ProgressBarProps {
   streamUrl?: string | null
   /** Set for the edit view: the bar runs on after-cut time, each cut collapsed to a join */
   cuts?: CutRange[] | null
+  /** Source time where the clip passes its target length; null when it fits */
+  limit?: number | null
   /** Source time, also in the edit view */
   onSeek: (time: number) => void
   className?: string
@@ -188,6 +190,7 @@ interface CommentMarkerProps {
   comment: Comment
   leftPercent: number
   gapPercent: number
+  order: number
   authorName: string
   avatarUrl: string | null
   isHovered: boolean
@@ -205,6 +208,7 @@ const CommentMarker = React.memo(function CommentMarker({
   avatarUrl,
   isHovered,
   isFocused,
+  order,
   onHover,
   onLeave,
   onSeek,
@@ -250,7 +254,7 @@ const CommentMarker = React.memo(function CommentMarker({
       ref={markerRef}
       data-comment-marker
       className={cn('group/marker absolute top-0 w-3 min-w-[4px] pointer-coarse:w-5 -translate-x-1/2 cursor-pointer hover:z-10', isFocused && 'z-10')}
-      style={{ left: `${leftPercent}%`, maxWidth: `${gapPercent}%` }}
+      style={{ left: `${leftPercent}%`, maxWidth: `${gapPercent}%`, '--order': order } as React.CSSProperties}
       onMouseEnter={onHover}
       onMouseLeave={onLeave}
       onPointerDown={stopMouse}
@@ -337,6 +341,7 @@ export function ProgressBar({
   comments = [],
   streamUrl,
   cuts,
+  limit = null,
   onSeek,
   className,
 }: ProgressBarProps) {
@@ -481,11 +486,19 @@ export function ProgressBar({
           style={{ width: `${bufferedPercent}%` }}
         />
 
-        {/* Played range stays neutral: red marks only "now" (the playhead), open notes and cuts */}
+        {/* Played range stays neutral: red marks only "now" (the playhead), open notes, cuts and time past the target */}
         <div
           className="absolute inset-y-0 left-0 rounded-full bg-text-primary/70"
           style={{ width: `${playPercent}%` }}
         />
+
+        {limit !== null && barDuration > 0 && (
+          <div
+            data-over-target
+            className="absolute inset-y-0 right-0 rounded-r-full bg-accent pointer-events-none before:absolute before:-inset-y-1 before:-left-px before:w-0.5 before:rounded-full before:bg-text-primary before:content-['']"
+            style={{ left: `${timeToPercent(limit)}%` }}
+          />
+        )}
 
         {/* Time-range comment spans — above the fill so they stay visible in the played region */}
         {rangeMarkers.map((c) => {
@@ -551,7 +564,7 @@ export function ProgressBar({
 
       {/* Comment markers row: one tick per note under the bar; the hovered
           one comes to the front. */}
-      {pointMarkers.length > 0 && (
+      {pointMarkers.length > 0 && barDuration > 0 && (
         <div data-markers className="relative w-full h-5 mt-1">
           {pointMarkers.map((c, i) => {
             const left = positions[i]
@@ -563,6 +576,7 @@ export function ProgressBar({
                 comment={c}
                 leftPercent={left}
                 gapPercent={gap}
+                order={i}
                 authorName={authorName}
                 avatarUrl={c.author?.avatar_url ?? null}
                 // The frame preview wins while scrubbing over a range comment
