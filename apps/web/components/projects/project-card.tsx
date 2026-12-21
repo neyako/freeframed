@@ -7,6 +7,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Folder, MoreHorizontal, Settings, Trash2 } from 'lucide-react'
 import { cn, formatBytes } from '@/lib/utils'
 import { api } from '@/lib/api'
+import { mediaAspect } from '@/lib/aspect'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   menuContentClass,
@@ -28,7 +29,7 @@ function FrameStrip({ projectId }: { projectId: string }) {
   const frames = (data ?? []).filter((a) => a.thumbnail_url)
   if (frames.length === 0) return <Folder className="h-[15px] w-[15px]" />
   return (
-    <div className="flex h-full w-full gap-px">
+    <div className="flex h-full w-full gap-px [justify-content:safe_center]">
       {frames.map((a) => (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -37,7 +38,8 @@ function FrameStrip({ projectId }: { projectId: string }) {
           alt=""
           loading="lazy"
           decoding="async"
-          className="h-full min-w-0 flex-1 object-cover"
+          style={{ aspectRatio: mediaAspect(a) }}
+          className="h-full shrink-0 object-cover"
         />
       ))}
     </div>

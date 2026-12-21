@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -20,12 +20,14 @@ import { CommentInput, type CommentDraft } from '@/components/review/comment-inp
 import { ApprovalBar } from '@/components/review/approval-bar'
 import { VersionNameMenu, VersionSwitcher } from '@/components/review/version-switcher'
 import { CutSummary } from '@/components/review/cut-summary'
+import { TargetMenu } from '@/components/review/target-menu'
 import { Button } from '@/components/ui/button'
 import { ShareDialog } from '@/components/review/share-dialog'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { useComments, uploadCommentAttachments } from '@/hooks/use-comments'
 import { api } from '@/lib/api'
+import { closeClip, openedAsset, reviewArrived } from '@/lib/clip-transition'
 import { canGoBackInApp } from '@/lib/navigation'
 import { useUploadStore } from '@/stores/upload-store'
 import { useViewStore } from '@/stores/view-store'
@@ -39,7 +41,7 @@ import {
   FilePlus2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { mergedCuts } from '@/lib/cuts'
+import { afterCutSeconds, mergedCuts } from '@/lib/cuts'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { ApiError } from '@/lib/api'
 import type { AssetResponse, FolderTreeNode, Project } from '@/types'
@@ -80,6 +82,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const startVersionUpload = useUploadStore((s) => s.startVersionUpload)
   const versionFileInputRef = useRef<HTMLInputElement>(null)
   usePageTitle(asset?.name ?? null)
+  useLayoutEffect(reviewArrived, [])
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
   const [downloading, setDownloading] = useState(false)
   const [targetOverride, setTargetOverride] = useState<{ assetId: string; seconds: number | null } | null>(null)
@@ -208,7 +211,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     // have visited. History also restores the exact folder query, which
     // reconstructing the URL by hand did not.
     if (canGoBackInApp(window.history, document.referrer, window.location.origin)) {
-      router.back()
+      closeClip(asset?.id ?? '', () => router.back())
       return
     }
     // Share-link redirects (location.replace), fresh tabs and pasted URLs have
@@ -262,7 +265,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     )
   }
 
-  if (isLoading || !asset || !project) {
+  if (isLoading || !asset || (!project && !openedAsset(asset.id))) {
     return (
       <div className="flex flex-1 items-center justify-center text-[13px] text-text-tertiary">Loading…</div>
     )
@@ -332,8 +335,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           <VideoPlayer
             assetId={asset.id}
             comments={comments}
-            target={target}
-            onTargetChange={handleTargetChange}
+            still={currentVersion.id === asset.latest_version?.id ? asset.thumbnail_url : null}
+            target={commentsLoading ? null : target}
             className="flex-1 min-h-0"
             overlay={
               <>
@@ -436,7 +439,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               <IconButton icon={<MoreHorizontal />} label="File actions" />
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content align="end" sideOffset={8} className={menuContentClass}>
+              <DropdownMenu.Content align="end" sideOffset={8} className={cn(menuContentClass, 'max-h-[var(--radix-dropdown-menu-content-available-height)] w-[252px] overflow-y-auto')}>
                 <DropdownMenu.Item className={cn(menuItemClass, 'lg:hidden')} onSelect={() => versionFileInputRef.current?.click()}>
                   <FilePlus2 /> Upload new version
                 </DropdownMenu.Item>
@@ -452,6 +455,13 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
                       <ChevronRight /> Next file
                     </DropdownMenu.Item>
                   </>
+                )}
+                {runtime !== null && (asset.asset_type === 'video' || asset.asset_type === 'audio') && (
+                  <TargetMenu
+                    after={afterCutSeconds(runtime, mergedCuts(comments, runtime))}
+                    target={target}
+                    onChange={handleTargetChange}
+                  />
                 )}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
@@ -475,7 +485,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             cuts={mergedCuts(comments, runtime)}
             duration={runtime}
             target={target}
-            onTargetChange={handleTargetChange}
           />
         )}
         discussion={close => (

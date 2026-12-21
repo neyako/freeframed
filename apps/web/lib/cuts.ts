@@ -65,8 +65,7 @@ export function cutAt(time: number, cuts: CutRange[]): CutRange | undefined {
 
 /** Runtime targets offered in the picker (seconds). */
 export const TARGET_PRESETS: { label: string; seconds: number }[] = [
-  { label: 'Shorts', seconds: 180 },
-  { label: 'Reels', seconds: 180 },
+  { label: 'Shorts, Reels', seconds: 180 },
   { label: 'TikTok', seconds: 600 },
 ]
 

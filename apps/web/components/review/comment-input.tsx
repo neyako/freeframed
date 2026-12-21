@@ -22,6 +22,7 @@ import {
   Check,
 } from "lucide-react";
 import { cn, formatTime, isSendEnter } from "@/lib/utils";
+import { menuSurfaceClass } from "@/components/ui/surface";
 import { Timecode, TimecodeRange } from "@/components/shared/timecode";
 import { useReviewStore, useFormatPosition } from "@/stores/review-store";
 import { useReview } from "./review-provider";
@@ -906,7 +907,7 @@ export function CommentInput({
                   <Smile className="h-4 w-4" />
                 </button>
                 {emojiOpen && (
-                  <div className="absolute bottom-full left-0 mb-2 z-50 rounded-md border border-border-strong bg-bg-elevated shadow-2xl p-1.5 duration-100 w-[200px] animate-ff-rise-in">
+                  <div className={cn(menuSurfaceClass, "absolute bottom-full left-0 z-50 mb-2 w-[200px] animate-ff-rise-in")}>
                     <div className="grid grid-cols-8 gap-px">
                       {EMOJIS.map((e) => (
                         <button
@@ -971,7 +972,7 @@ export function CommentInput({
                     <ChevronDown className="h-3 w-3 text-text-tertiary" />
                   </button>
                   {visDropdownOpen && (
-                    <div className="absolute bottom-full right-0 mb-1 z-50 w-56 rounded-md border border-border-strong bg-bg-elevated shadow-2xl p-1 duration-100 animate-ff-rise-in">
+                    <div className={cn(menuSurfaceClass, "absolute bottom-full right-0 z-50 mb-1 w-60 animate-ff-rise-in")}>
                       {([
                         ["internal", Lock, "Team only", "You and your editor"],
                         ["public", Globe, "Everyone", "Also guests on share links"],
@@ -979,7 +980,7 @@ export function CommentInput({
                         <button
                           key={value}
                           className={cn(
-                            "flex w-full items-start gap-2.5 rounded px-2 py-1.5 text-left transition-colors hover:bg-bg-hover",
+                            "flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-bg-hover",
                             commentVisibility === value ? "text-text-primary" : "text-text-secondary",
                           )}
                           onClick={() => selectCommentVisibility(value)}

@@ -27,7 +27,8 @@ const mocks = vi.hoisted(() => ({
   } satisfies AssetResponse,
   mutateOwned: vi.fn<() => Promise<void>>(async () => undefined),
   setSize: vi.fn(),
-  pages: [] as AssetResponse[][],
+  pages: [] as AssetResponse[][] | undefined,
+  error: undefined as Error | undefined,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -53,9 +54,10 @@ vi.mock("next/link", () => ({
 vi.mock("swr/infinite", () => ({
   default: () => ({
     data: mocks.pages,
+    error: mocks.error,
     isLoading: false,
     mutate: mocks.mutateOwned,
-    size: mocks.pages.length,
+    size: mocks.pages?.length ?? 1,
     setSize: mocks.setSize,
   }),
 }));
@@ -110,6 +112,7 @@ describe("HomePage asset delete", () => {
     vi.clearAllMocks();
     mockedApi.delete.mockResolvedValue(undefined);
     mocks.pages = [[mocks.asset]];
+    mocks.error = undefined;
   });
 
   it("deletes an asset from the dashboard and revalidates the asset list", async () => {
@@ -134,7 +137,7 @@ describe("HomePage asset delete", () => {
     mocks.pages = [page(41)];
     const { rerender } = render(<HomePage />);
 
-    expect(screen.getByText("40+")).toBeInTheDocument();
+    expect(screen.getByText("Clip 39")).toBeInTheDocument();
     expect(screen.queryByText("Clip 40")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show more" }));
     expect(mocks.setSize).toHaveBeenCalledWith(2);
@@ -142,8 +145,28 @@ describe("HomePage asset delete", () => {
     // Exactly 40: nothing peeked past, so no dead-end "Show more"
     mocks.pages = [page(40)];
     rerender(<HomePage />);
-    expect(screen.getByText("40")).toBeInTheDocument();
+    expect(screen.getByText("Clip 39")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
+  it("reports a failed load instead of an empty wall", async () => {
+    const user = userEvent.setup();
+    mocks.pages = undefined;
+    mocks.error = new TypeError("Failed to fetch");
+    render(<HomePage />);
+
+    expect(screen.getByText("Server unreachable.")).toBeInTheDocument();
+    expect(screen.queryByText("No clips waiting for review.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mocks.mutateOwned).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the loaded clips on the wall when a refresh fails", () => {
+    mocks.error = new TypeError("Failed to fetch");
+    render(<HomePage />);
+
+    expect(screen.getByRole("link", { name: /Hero\.mov/ })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Server unreachable. Clips from");
   });
 
   it("hydrates relative asset time from deterministic initial markup", async () => {

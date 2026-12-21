@@ -4,6 +4,7 @@ import * as React from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown } from 'lucide-react'
 import { cn, formatRelativeTime } from '@/lib/utils'
+import { menuContentClass, menuItemClass } from '@/components/ui/surface'
 import { ClipTitle } from '@/components/shared/clip-title'
 import { Button } from '@/components/ui/button'
 import { useReviewStore } from '@/stores/review-store'
@@ -47,7 +48,7 @@ function VersionMenuContent({
       <DropdownMenu.Content
         align={align}
         sideOffset={sideOffset}
-        className="z-[100] max-h-[50vh] min-w-[200px] overflow-y-auto rounded-md border border-border bg-bg-elevated py-1 text-[12.5px] data-[state=open]:animate-ff-pop-in data-[state=closed]:animate-ff-pop-out"
+        className={cn(menuContentClass, 'max-h-[50vh] min-w-[200px] overflow-y-auto')}
       >
         {[...sorted].reverse().map((version) => {
           const active = currentVersion?.id === version.id
@@ -61,14 +62,15 @@ function VersionMenuContent({
               disabled={!ready}
               onSelect={() => setCurrentVersion(version)}
               className={cn(
-                'flex cursor-pointer justify-between gap-4 px-3 py-1.5 outline-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 data-[highlighted]:bg-bg-hover data-[highlighted]:text-text-primary',
-                active ? 'bg-bg-hover text-text-primary' : 'text-text-secondary',
+                menuItemClass,
+                'justify-between',
+                active && 'font-semibold !text-text-primary',
               )}
             >
               <span className={cn('font-mono', version.processing_status === 'failed' && 'line-through')}>
                 v{version.version_number}
               </span>
-              <span className="text-text-tertiary">{detail}</span>
+              <span className="font-normal text-text-tertiary">{detail}</span>
             </DropdownMenu.Item>
           )
         })}

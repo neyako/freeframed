@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import { api, ApiError } from "@/lib/api";
+import { openedAsset } from "@/lib/clip-transition";
 import { useReviewStore } from "@/stores/review-store";
 import type { CommentWithReplies } from "@/hooks/use-comments";
 import type { AssetResponse, AssetVersion } from "@/types";
@@ -114,6 +115,12 @@ function getRefreshedCurrentVersion(
     : undefined;
 }
 
+function getKnownAsset(assetId: string): AssetResponse | null {
+  return useReviewStore.getState().currentVersion?.asset_id === assetId
+    ? openedAsset(assetId)
+    : null;
+}
+
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 interface ReviewProviderProps {
@@ -129,10 +136,13 @@ export function ReviewProvider({
   shareSession,
   children,
 }: ReviewProviderProps) {
-  const [asset, setAsset] = useState<AssetResponse | null>(null);
-  const [versions, setVersions] = useState<AssetVersion[]>([]);
+  const [known] = useState(() => (shareToken ? null : getKnownAsset(assetId)));
+  const [asset, setAsset] = useState(known);
+  const [versions, setVersions] = useState<AssetVersion[]>(() =>
+    known?.latest_version ? [known.latest_version] : [],
+  );
   const [comments, setComments] = useState<CommentWithReplies[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!known);
   const [error, setError] = useState<string | null>(null);
   const pauseHandlerRef = useRef<(() => void) | null>(null);
 
@@ -241,16 +251,16 @@ export function ReviewProvider({
         ]);
         data = assetData;
         if (!mountedRef.current) return;
+        const replacesKnown = known?.id === assetId && loadedAssetIdRef.current !== assetId;
         loadedAssetIdRef.current = assetId;
         setError(null);
         setAsset(data);
         setCurrentAsset(data);
         setVersions(allVersions ?? []);
 
-        const refreshedCurrentVersion = getRefreshedCurrentVersion(
-          assetId,
-          allVersions ?? [],
-        );
+        const refreshedCurrentVersion = replacesKnown
+          ? undefined
+          : getRefreshedCurrentVersion(assetId, allVersions ?? []);
         if (refreshedCurrentVersion) {
           setCurrentVersion(refreshedCurrentVersion);
         } else {
@@ -271,7 +281,7 @@ export function ReviewProvider({
       if (!denied && loadedAssetIdRef.current === assetId) return;
       setError(err instanceof Error ? err.message : "Failed to load asset");
     }
-  }, [assetId, shareToken, shareSessionParam, shareSessionQuery, setCurrentAsset, setCurrentVersion]);
+  }, [assetId, known, shareToken, shareSessionParam, shareSessionQuery, setCurrentAsset, setCurrentVersion]);
 
   // Share mode only: the dashboard review page loads comments via useComments.
   const currentVersionId =
@@ -336,12 +346,12 @@ export function ReviewProvider({
   }, [assetId, shareToken, shareSessionQuery, setCurrentVersion]);
 
   useEffect(() => {
-    setIsLoading(true);
+    if (known?.id !== assetId) setIsLoading(true);
     setError(null);
     fetchAsset().finally(() => {
       if (mountedRef.current) setIsLoading(false);
     });
-  }, [fetchAsset]);
+  }, [assetId, known, fetchAsset]);
 
   // Refetches when the viewer switches version — comments are per version.
   useEffect(() => {
