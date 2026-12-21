@@ -1,11 +1,9 @@
 import { Avatar } from '@/components/shared/avatar'
-import { formatAgo } from '@/lib/utils'
 
 interface ThreadAuthorProps {
   name: string
   src?: string | null
   own: boolean
-  createdAt: string
 }
 
 function hueOf(key: string) {
@@ -15,14 +13,13 @@ function hueOf(key: string) {
   return hues[h % hues.length]
 }
 
-export function ThreadAuthor({ name, src, own, createdAt }: ThreadAuthorProps) {
+export function ThreadAuthor({ name, src, own }: ThreadAuthorProps) {
   return (
     <>
       <span className="ui-ctc__avatar" style={{ color: `hsl(${hueOf(name)} 72% 64%)` }}>
         <Avatar name={name} src={src} size="sm" />
       </span>
       <span className="ui-ctc__name" dir="auto" title={name}>{own ? 'You' : name}</span>
-      <time className="ui-ctc__time" dateTime={createdAt}>{formatAgo(createdAt)}</time>
     </>
   )
 }

@@ -448,15 +448,6 @@
   color: var(--text-primary);
 }
 
-.ui-ctc__time {
-  flex: none;
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
 .ui-ctc__text {
   margin-top: 6px;
   font-size: 14px;
