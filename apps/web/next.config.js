@@ -14,6 +14,10 @@ const nextConfig = {
       },
     ],
   },
+  webpack(config) {
+    config.resolve.alias['hls.js$'] = 'hls.js/light';
+    return config;
+  },
   async rewrites() {
     return [
       // Single icon source of truth: app/icon.png (512px, content-hashed URL).
