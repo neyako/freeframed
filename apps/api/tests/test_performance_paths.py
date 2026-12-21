@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
+import time
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -43,6 +45,37 @@ def test_presigned_get_url_caches_identical_requests() -> None:
     assert first == second
     assert first != other
     assert calls == 2
+
+
+def test_presigned_get_url_adopts_the_url_another_worker_stored() -> None:
+    s3_service._presign_get_cache.clear()
+    expires_at = time.time() + 600
+    fake_redis = MagicMock()
+    fake_redis.set.return_value = f"{expires_at} http://nas.local/freeframe/a.jpg?sig=first-worker"
+
+    with patch("apps.api.services.redis_service.get_redis", return_value=fake_redis):
+        url = s3_service.generate_presigned_get_url("processed/a/thumb.jpg")
+
+    assert url == "http://nas.local/freeframe/a.jpg?sig=first-worker"
+    assert list(s3_service._presign_get_cache.values()) == [(expires_at, url)]
+    s3_service._presign_get_cache.clear()
+
+
+def test_hls_token_is_stable_within_the_hour_and_lasts_at_least_a_day() -> None:
+    ids = {"asset_id": uuid.uuid4(), "version_id": uuid.uuid4()}
+    opened = datetime(2026, 1, 1, 10, 5, tzinfo=timezone.utc)
+
+    with patch.object(hls_proxy, "datetime") as clock:
+        clock.now.return_value = opened
+        first = hls_proxy.create_hls_token("processed/p/v1", **ids)
+        clock.now.return_value = opened.replace(minute=59)
+        reopened = hls_proxy.create_hls_token("processed/p/v1", **ids)
+        clock.now.return_value = opened.replace(hour=11)
+        next_hour = hls_proxy.create_hls_token("processed/p/v1", **ids)
+
+    assert first == reopened != next_hour
+    expiry = hls_proxy.jwt.get_unverified_claims(reopened)["exp"]
+    assert expiry - opened.replace(minute=59).timestamp() >= 24 * 3600
 
 
 def test_hls_segment_reuses_auth_cache_and_uses_x_accel_redirect() -> None:

@@ -49,13 +49,14 @@ def create_hls_token(
     share_token: str | None = None,
     share_session: str | None = None,
 ) -> str:
+    current_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     payload = {
         "sub": "hls",
         "pfx": s3_prefix,
         "asset_id": str(asset_id),
         "version_id": str(version_id),
         "ctx": "share" if share_token else "asset",
-        "exp": datetime.now(timezone.utc) + timedelta(hours=expires_hours),
+        "exp": current_hour + timedelta(hours=expires_hours + 1),
     }
     if user_id:
         payload["user_id"] = str(user_id)

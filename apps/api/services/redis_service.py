@@ -19,6 +19,17 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
+def share_across_workers(key: str, value: str, expires_at: float) -> tuple[float, str]:
+    try:
+        stored = get_redis().set(key, f"{expires_at} {value}", nx=True, get=True, exat=int(expires_at))
+    except redis.RedisError:
+        return expires_at, value
+    if not stored:
+        return expires_at, value
+    stored_expiry, _, stored_value = stored.partition(" ")
+    return float(stored_expiry), stored_value
+
+
 PASSWORD_RESET_PREFIX = "pwreset:"
 PASSWORD_RESET_EXPIRY_SECONDS = 3600
 
