@@ -292,6 +292,7 @@ class TestTaskSettingsWiring:
                 self,
                 job: TranscodeJob,
                 progress_callback=None,
+                on_playable=None,
             ) -> TranscodeResult:
                 captured["job"] = job
                 captured["progress_callback"] = progress_callback
@@ -360,6 +361,10 @@ class TestBuildHlsCommand:
             "aac",
             "-b:a",
             "128k",
+            "-avoid_negative_ts",
+            "disabled",
+            "-output_ts_offset",
+            "1",
             "-f",
             "hls",
             "-hls_time",
@@ -490,6 +495,22 @@ class TestBuildHlsCommand:
         assert cmd[cmd.index("-force_key_frames:v:1") + 1] == "source"
         assert cmd[cmd.index("-force_key_frames:v:2") + 1] == "source"
         assert cmd[cmd.index("-var_stream_map") + 1] == "v:0,a:0 v:1,a:1 v:2,a:2"
+
+    def test_copy_top_video_scales_lower_rungs_on_the_gpu_when_hw_decoding(self, tmp_path: Path) -> None:
+        cmd = build_hls_command(
+            "https://example.test/input.mp4",
+            QUALITIES,
+            QUALITY_MAP,
+            tmp_path,
+            "vaapi",
+            hw_decode=True,
+            copy_top_video=True,
+        )
+        filters = cmd[cmd.index("-filter_complex") + 1]
+        assert cmd[cmd.index("-hwaccel") + 1] == "vaapi"
+        assert filters.count("scale_vaapi") == 2
+        assert "hwupload" not in filters
+        assert cmd[cmd.index("-c:v:0") + 1] == "copy"
 
     def test_build_remux_hls_command_stream_copies_video_and_audio(self, tmp_path: Path) -> None:
         cmd = build_remux_hls_command(

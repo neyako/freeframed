@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import threading
@@ -8,6 +9,7 @@ import boto3
 from botocore.client import Config
 from botocore.exceptions import ClientError
 from ..config import settings
+from .redis_service import share_across_workers
 
 _PRESIGN_GET_CACHE_MAX = 2048
 _presign_get_cache: dict[tuple, tuple[float, str]] = {}
@@ -297,12 +299,13 @@ def generate_presigned_get_url(
         settings.s3_public_endpoint,
         settings.s3_endpoint,
         settings.s3_access_key,
+        settings.s3_secret_key,
         settings.s3_region,
         s3_key,
         expires_in,
         download_filename,
     )
-    now = time.monotonic()
+    now = time.time()
     if cache_ttl >= 15:
         with _presign_get_lock:
             hit = _presign_get_cache.get(cache_key)
@@ -322,6 +325,8 @@ def generate_presigned_get_url(
     )
 
     if cache_ttl >= 15:
+        digest = hashlib.sha256(repr(cache_key).encode()).hexdigest()
+        expires_at, url = share_across_workers(f"presign:{digest}", url, now + cache_ttl)
         with _presign_get_lock:
             if len(_presign_get_cache) >= _PRESIGN_GET_CACHE_MAX:
                 expired = [k for k, (exp, _) in _presign_get_cache.items() if exp <= now]
@@ -329,7 +334,7 @@ def generate_presigned_get_url(
                     del _presign_get_cache[k]
                 if len(_presign_get_cache) >= _PRESIGN_GET_CACHE_MAX:
                     _presign_get_cache.clear()
-            _presign_get_cache[cache_key] = (now + cache_ttl, url)
+            _presign_get_cache[cache_key] = (expires_at, url)
 
     return url
 

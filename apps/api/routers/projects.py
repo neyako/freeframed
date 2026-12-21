@@ -409,7 +409,7 @@ def upload_project_poster(
             pass
 
     ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
-    s3_key = f"posters/{project_id}/poster.{ext}"
+    s3_key = f"posters/{project_id}/{uuid.uuid4()}.{ext}"
     put_object(s3_key, data, content_type=file.content_type, cache_control="max-age=86400")
 
     project.poster_s3_key = s3_key

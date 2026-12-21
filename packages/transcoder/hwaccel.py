@@ -6,6 +6,7 @@ import subprocess
 
 BACKENDS: tuple[str, ...] = ("nvenc", "qsv", "vaapi", "software")
 HLS_SEGMENT_SECONDS = 4
+_FIXED_TIMELINE_ARGS = ["-avoid_negative_ts", "disabled", "-output_ts_offset", "1"]
 
 
 def select_backend(setting: str, encoders_text: str, has_dri: bool, has_nvidia: bool) -> str:
@@ -146,6 +147,7 @@ def build_remux_hls_command(
     if has_audio:
         cmd += ["-c:a", "copy"] if copy_audio else ["-c:a", "aac", "-b:a", "128k"]
     cmd += [
+        *_FIXED_TIMELINE_ARGS,
         "-f",
         "hls",
         "-hls_time",
@@ -189,7 +191,7 @@ def build_hls_command(
 
     hls_path = os.fspath(hls_dir)
     suffix = _filter_suffix(backend)
-    use_hw_decode = backend in ("vaapi", "nvenc", "qsv") and hw_decode and not copy_top_video
+    use_hw_decode = backend in ("vaapi", "nvenc", "qsv") and hw_decode
     encode_qualities = qualities[1:] if copy_top_video else qualities
 
     filter_branches: list[str] = []
@@ -241,6 +243,7 @@ def build_hls_command(
         cmd += ["-c:a", "copy"] if copy_audio else ["-c:a", "aac", "-b:a", "128k"]
 
     cmd += [
+        *_FIXED_TIMELINE_ARGS,
         "-f",
         "hls",
         "-hls_time",

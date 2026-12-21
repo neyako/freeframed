@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -11,8 +12,6 @@ import { useToast } from '@/components/shared/toast'
 import { ReviewProvider, useReview } from '@/components/review/review-provider'
 import { captureAnnotationSnapshot, reviewVideoElement, uploadAnnotationSnapshot } from '@/lib/annotation-snapshot'
 import { VideoPlayer } from '@/components/review/video-player'
-import { AudioPlayer } from '@/components/review/audio-player'
-import { ImageViewer } from '@/components/review/image-viewer'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
 import { AnnotationOverlay } from '@/components/review/annotation-overlay'
 import { CommentPanel } from '@/components/review/comment-panel'
@@ -45,6 +44,9 @@ import { afterCutSeconds, mergedCuts } from '@/lib/cuts'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { ApiError } from '@/lib/api'
 import type { AssetResponse, FolderTreeNode, Project } from '@/types'
+
+const AudioPlayer = dynamic(() => import('@/components/review/audio-player').then((m) => m.AudioPlayer), { ssr: false })
+const ImageViewer = dynamic(() => import('@/components/review/image-viewer').then((m) => m.ImageViewer), { ssr: false })
 
 const acceptByType: Record<string, string> = {
   video: 'video/*',

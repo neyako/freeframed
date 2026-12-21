@@ -170,7 +170,7 @@ def is_rotated_90(data: dict) -> bool:
 
 
 _MAX_REMUX_SHORT_EDGE = 1080
-_MAX_REMUX_BITRATE = 15_000_000
+_MAX_REMUX_BITRATE = 20_000_000
 
 
 def _primary_audio_stream(data: dict) -> Optional[dict]:
@@ -267,6 +267,8 @@ class FFmpegTranscoder:
 
     def _upload_directory(self, source_dir: Path, s3_prefix: str) -> list[str]:
         """Upload every file under `source_dir` to `s3_prefix`, several at a time.
+        The master playlist goes last, so it never lists a rendition whose files
+        are missing.
 
         boto3 clients are thread-safe and HLS segments are far below the
         multipart threshold, so each upload_file is one plain PUT. list() drains
@@ -286,16 +288,22 @@ class FFmpegTranscoder:
             )
             return s3_key
 
-        with ThreadPoolExecutor(max_workers=min(_UPLOAD_THREADS, len(files))) as pool:
-            return list(pool.map(upload, files))
+        media = [f for f in files if f.name != "master.m3u8"]
+        masters = [f for f in files if f.name == "master.m3u8"]
+        with ThreadPoolExecutor(max_workers=_UPLOAD_THREADS) as pool:
+            uploaded = list(pool.map(upload, media))
+        return uploaded + [upload(f) for f in masters]
 
     def transcode(
         self,
         job: TranscodeJob,
         progress_callback: Callable[[float], None] | None = None,
+        on_playable: Callable[[TranscodeResult], None] | None = None,
     ) -> TranscodeResult:
         """
         Transcode video using streaming input from S3.
+        When the source can be copied, `on_playable` fires once that copy is in
+        storage; the lower renditions follow and replace the master playlist.
         FFmpeg reads directly from presigned URL - no full download needed.
         Only output files are written to disk, reducing disk usage by ~2/3.
         """
@@ -352,6 +360,27 @@ class FFmpegTranscoder:
             )
             qualities = list(quality_map)
 
+            thumbnail_key: str | None = None
+
+            def result() -> TranscodeResult:
+                return TranscodeResult(
+                    success=True,
+                    hls_prefix=job.output_s3_prefix,
+                    thumbnail_key=thumbnail_key,
+                    duration_seconds=(meta.duration_seconds or None) if meta else None,
+                    width=(meta.width or None) if meta else None,
+                    height=(meta.height or None) if meta else None,
+                    fps=(meta.fps or None) if meta else None,
+                )
+
+            published = False
+            if on_playable and remux_eligible and len(qualities) > 1:
+                published = self._publish_source_copy(input_url, work_dir, job, has_audio, copy_audio)
+                if published:
+                    thumbnail_key = self._publish_thumbnail(input_url, work_dir, job, duration)
+                    on_playable(result())
+                    progress_callback = None
+
             hls_dir = work_dir / "hls"
             hls_dir.mkdir()
 
@@ -367,15 +396,16 @@ class FFmpegTranscoder:
                 if len(qualities) == 1:
                     attempts.append(("remux", False, "remux-copy", True))
                 else:
+                    if initial_hw_decode:
+                        attempts.append((backend, True, f"{backend}-copy-top-full-hw", True))
                     attempts.append((backend, False, f"{backend}-copy-top", True))
-            if backend in ("vaapi", "nvenc", "qsv"):
-                hw_attempts = [
-                    (backend, True, f"{backend}-full-hw", False),
-                    (backend, False, f"{backend}-hwupload", False),
-                    ("software", False, "software", False),
-                ]
-                attempts.extend(hw_attempts[0 if initial_hw_decode else 1:])
-            else:
+                    if backend != "software":
+                        attempts.append(("software", False, "software-copy-top", True))
+            if not published:
+                if backend in ("vaapi", "nvenc", "qsv"):
+                    if initial_hw_decode:
+                        attempts.append((backend, True, f"{backend}-full-hw", False))
+                    attempts.append((backend, False, f"{backend}-hwupload", False))
                 attempts.append(("software", False, "software", False))
 
             for attempt_index, (attempt_backend, hw_decode, mode_name, copy_top_video) in enumerate(attempts):
@@ -416,41 +446,63 @@ class FFmpegTranscoder:
             # 3. Upload HLS files to S3
             self._upload_directory(hls_dir, job.output_s3_prefix)
 
-            # 4. Thumbnail: best effort — the HLS output is already uploaded, so
-            # a thumbnail failure must not fail the transcode. Seek past frame 0,
-            # which is often black.
-            thumb_path = work_dir / "thumbnail.jpg"
-            thumb_cmd = [
-                "ffmpeg", "-y", "-ss", f"{min(1.0, duration / 2):.3f}", "-i", input_url,
-                "-map", "0:V:0", "-vf", THUMBNAIL_VF,
-                "-q:v", "4", "-frames:v", "1", str(thumb_path),
-            ]
-            thumbnail_key: str | None = None
-            try:
-                subprocess.run(thumb_cmd, capture_output=True, timeout=300)
-            except subprocess.SubprocessError as error:
-                logger.warning("Thumbnail generation failed: %s", redact_presigned_urls(str(error)))
-            if thumb_path.exists():
-                thumbnail_key = f"{job.output_s3_prefix}/thumbnail.jpg"
-                self.s3.upload_file(
-                    str(thumb_path), self.bucket, thumbnail_key,
-                    ExtraArgs={"ContentType": "image/jpeg", "CacheControl": "max-age=86400"},
-                )
+            if thumbnail_key is None:
+                thumbnail_key = self._publish_thumbnail(input_url, work_dir, job, duration)
 
-            return TranscodeResult(
-                success=True,
-                hls_prefix=job.output_s3_prefix,
-                thumbnail_key=thumbnail_key,
-                duration_seconds=(meta.duration_seconds or None) if meta else None,
-                width=(meta.width or None) if meta else None,
-                height=(meta.height or None) if meta else None,
-                fps=(meta.fps or None) if meta else None,
-            )
+            return result()
 
         except Exception as e:  # noqa  # noqa: BROAD_EXCEPT_OK - boundary converts failure to result.
             return TranscodeResult(success=False, error=_failure_message(e, input_url))
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
+
+    def _publish_source_copy(
+        self,
+        input_url: str,
+        work_dir: Path,
+        job: TranscodeJob,
+        has_audio: bool,
+        copy_audio: bool,
+    ) -> bool:
+        copy_dir = work_dir / "copy"
+        copy_dir.mkdir()
+        cmd = build_remux_hls_command(input_url, copy_dir, has_audio=has_audio, copy_audio=copy_audio)
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=14400)
+        except subprocess.SubprocessError as error:
+            logger.warning("Source copy failed: %s", _failure_message(error, input_url))
+            return False
+        self._upload_directory(copy_dir, job.output_s3_prefix)
+        shutil.rmtree(copy_dir, ignore_errors=True)
+        return True
+
+    def _publish_thumbnail(
+        self,
+        input_url: str,
+        work_dir: Path,
+        job: TranscodeJob,
+        duration: float,
+    ) -> str | None:
+        """Best effort: a thumbnail failure must not fail the transcode. Seeks
+        past frame 0, which is often black."""
+        thumb_path = work_dir / "thumbnail.jpg"
+        thumb_cmd = [
+            "ffmpeg", "-y", "-ss", f"{min(1.0, duration / 2):.3f}", "-i", input_url,
+            "-map", "0:V:0", "-vf", THUMBNAIL_VF,
+            "-q:v", "4", "-frames:v", "1", str(thumb_path),
+        ]
+        try:
+            subprocess.run(thumb_cmd, capture_output=True, timeout=300)
+        except subprocess.SubprocessError as error:
+            logger.warning("Thumbnail generation failed: %s", redact_presigned_urls(str(error)))
+        if not thumb_path.exists():
+            return None
+        thumbnail_key = f"{job.output_s3_prefix}/thumbnail.jpg"
+        self.s3.upload_file(
+            str(thumb_path), self.bucket, thumbnail_key,
+            ExtraArgs={"ContentType": "image/jpeg", "CacheControl": "max-age=86400"},
+        )
+        return thumbnail_key
 
     def _run_ffmpeg_with_progress(
         self,
