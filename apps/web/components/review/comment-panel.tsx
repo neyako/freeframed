@@ -553,9 +553,6 @@ function CommentItem({
               <Pencil className="h-3 w-3" />
             </button>
           )}
-          {comment.author?.is_agent && (
-            <span className="shrink-0 text-[11.5px] text-text-tertiary">Agent</span>
-          )}
           {comment.visibility === "internal" && (
             <Lock className="h-3 w-3 shrink-0 text-text-tertiary" aria-label="Team only" />
           )}
