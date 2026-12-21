@@ -96,6 +96,16 @@
   from { stroke-dashoffset: 26; }
 }
 
+@keyframes note-arrive {
+  from { opacity: 0; translate: 0 14px; }
+}
+
+@keyframes marker-arrive {
+  from { scale: 0; }
+}
+
+.appear-late { animation: ff-fade-in 160ms linear 500ms backwards; }
+
 @media (prefers-reduced-motion: no-preference) {
   .workspace-body, .ff-page, .auth-page > *, .settings-page > :not(.ui-segc) {
     animation: page-enter var(--motion-enter);
@@ -110,7 +120,28 @@
 
   ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 160ms; }
 
+  ::view-transition-group(open-clip) { z-index: 1; }
+  [data-clip-motion=open]::view-transition-group(open-clip) { animation-duration: 360ms; }
+  ::view-transition-old(open-clip), ::view-transition-new(open-clip) {
+    height: 100%;
+    object-fit: cover;
+    animation-duration: 160ms;
+  }
+
+  [data-clip-motion] .workspace-body { animation-delay: -1s; }
+
   .discussion-list { scroll-behavior: smooth; }
+
+  .discussion-list[data-arriving] > .discussion-note { animation: note-arrive 320ms var(--motion-ease) backwards; }
+  .discussion-list[data-arriving] > :nth-child(2) { animation-delay: 50ms; }
+  .discussion-list[data-arriving] > :nth-child(3) { animation-delay: 100ms; }
+  .discussion-list[data-arriving] > :nth-child(4) { animation-delay: 150ms; }
+  .discussion-list[data-arriving] > :nth-child(5) { animation-delay: 200ms; }
+  .discussion-list[data-arriving] > :nth-child(n + 6) { animation-delay: 250ms; }
+
+  .video-timeline [data-comment-marker] span {
+    animation: marker-arrive 320ms var(--motion-ease) calc(min(var(--order), 5) * 50ms) backwards;
+  }
 
   .counter-value {
     display: inline-block;
@@ -156,6 +187,7 @@
 
   @media (hover: hover) {
     .media-preview > :is(img, div:first-child) { transition: scale 350ms var(--motion-ease); }
+    .wall-tile:hover .media-preview > img,
     a:hover .media-preview > :is(img, div:first-child) { scale: 1.035; }
     a:active .media-preview > :is(img, div:first-child) { scale: 1.01; }
     .video-timeline [data-comment-marker]:hover span { scale: 1.65; }

@@ -21,6 +21,7 @@ import {
   Download,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { menuItemClass, menuItemDangerClass, menuSurfaceClass } from "@/components/ui/surface";
 import { cn, copyToClipboard, formatTime, isSendEnter } from "@/lib/utils";
 import { formatSpan } from "@/lib/cuts";
 import { Timecode, TimecodeRange } from "@/components/shared/timecode";
@@ -148,7 +149,8 @@ function Dropdown({
     <div
       ref={ref}
       className={cn(
-        "absolute z-50 rounded-md border border-border-strong bg-bg-elevated shadow-2xl p-1 duration-100 animate-ff-pop-in",
+        menuSurfaceClass,
+        "absolute z-50 animate-ff-pop-in",
         openUp ? "bottom-full mb-1" : "top-full mt-1",
         align === "right" ? "right-0" : "left-0",
         className,
@@ -200,7 +202,7 @@ function CommentMenu({
       >
         {canEdit && (
           <button
-            className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+            className={menuItemClass}
             onClick={() => { onEdit(); setOpen(false) }}
           >
             <Pencil className="h-3.5 w-3.5" />
@@ -208,7 +210,7 @@ function CommentMenu({
           </button>
         )}
         <button
-          className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+          className={menuItemClass}
           onClick={() => {
             let url: URL
             if (assetId && window.location.pathname.match(/\/projects\/[^/]+$/)) {
@@ -226,7 +228,7 @@ function CommentMenu({
           Copy link
         </button>
         <button
-          className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-[13px] text-accent hover:bg-bg-hover transition-colors"
+          className={menuItemDangerClass}
           onClick={() => {
             onDelete(commentId);
             setOpen(false);
@@ -323,7 +325,7 @@ function ReplyInput({
             <Smile className="h-4 w-4" />
           </button>
           {emojiOpen && (
-            <div className="absolute bottom-full right-0 mb-2 z-50 rounded-lg border border-border bg-bg-elevated shadow-2xl p-1.5 duration-100 w-[200px] animate-ff-rise-in">
+            <div className={cn(menuSurfaceClass, "absolute bottom-full right-0 z-50 mb-2 w-[200px] animate-ff-rise-in")}>
               <div className="grid grid-cols-8 gap-px">
                 {REPLY_EMOJIS.map((e) => (
                   <button
@@ -889,6 +891,13 @@ export function CommentPanel({
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     flashTimerRef.current = setTimeout(() => setFlashCommentId(null), 1700);
   }, [comments, currentUserId, ownGuestCommentIds]);
+  const [settled, setSettled] = React.useState(false);
+  const arriving = !settled && !isLoading && comments.length > 0;
+  React.useEffect(() => {
+    if (!arriving) return;
+    const timer = setTimeout(() => setSettled(true), 700);
+    return () => clearTimeout(timer);
+  }, [arriving]);
   const [fpsPromptFormat, setFpsPromptFormat] =
     React.useState<ExportFormat | null>(null);
   const toast = useToast();
@@ -974,7 +983,7 @@ export function CommentPanel({
     <div className={cn("flex flex-col flex-1 min-h-0", className)}>
       <div className="discussion-heading flex shrink-0 items-center justify-between gap-1 px-3">
         <h2 className="pl-1 text-[15px] font-semibold tracking-tight">
-          Comments <span className="ml-1 text-[13px] font-normal text-text-tertiary">{topLevel.length}</span>
+          Comments {!isLoading && topLevel.length > 0 && <span className="ml-1 text-[13px] font-normal text-text-tertiary">{topLevel.length}</span>}
         </h2>
         <div className="flex items-center gap-0.5">
           <div className="review-desktop flex items-center gap-0.5">
@@ -999,9 +1008,6 @@ export function CommentPanel({
                 align="right"
                 className="w-52"
               >
-                <div className="px-2 py-1.5 text-[12px] text-text-tertiary">
-                  Sort by
-                </div>
                 {[
                   { id: "oldest" as const, label: "Timeline order" },
                   { id: "newest" as const, label: "Newest" },
@@ -1011,10 +1017,9 @@ export function CommentPanel({
                   <button
                     key={item.id}
                     className={cn(
-                      "flex w-full items-center justify-between rounded px-2 py-1.5 text-[13px] transition-colors",
-                      sortMode === item.id
-                        ? "text-text-primary"
-                        : "text-text-secondary hover:bg-bg-tertiary",
+                      menuItemClass,
+                      "justify-between",
+                      sortMode === item.id && "font-semibold !text-text-primary",
                     )}
                     onClick={() => {
                       setSortMode(item.id);
@@ -1053,25 +1058,22 @@ export function CommentPanel({
                   align="right"
                   className="w-56"
                 >
-                  <div className="px-2 py-1.5 text-[12px] text-text-tertiary">
-                    Export comments
-                  </div>
                   {currentAsset?.asset_type === "video" && (
                     <>
                       <button
-                        className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+                        className={menuItemClass}
                         onClick={() => handleExport("edl")}
                       >
                         DaVinci Resolve (EDL)
                       </button>
                       <button
-                        className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+                        className={menuItemClass}
                         onClick={() => handleExport("fcpxml")}
                       >
                         Final Cut Pro (FCPXML)
                       </button>
                       <button
-                        className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+                        className={menuItemClass}
                         onClick={() => handleExport("premiere_xml")}
                       >
                         Premiere Pro (XML)
@@ -1079,7 +1081,7 @@ export function CommentPanel({
                     </>
                   )}
                   <button
-                    className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+                    className={menuItemClass}
                     onClick={() => handleExport("csv")}
                   >
                     CSV
@@ -1144,13 +1146,13 @@ export function CommentPanel({
       )}
 
       {/* ─── Comment list ─────────────────────────────────────────── */}
-      <div ref={listRef} className="discussion-list flex-1 overflow-y-auto">
+      <div ref={listRef} data-arriving={arriving || undefined} className="discussion-list flex-1 overflow-y-auto">
         {isLoading && (
-          <p className="px-4 py-6 text-[12.5px] text-text-tertiary">Loading comments…</p>
+          <p className="discussion-empty appear-late">Loading comments…</p>
         )}
 
         {!isLoading && sorted.length === 0 && (
-          <p className="px-4 py-6 text-[12.5px] text-text-tertiary">
+          <p className="discussion-empty">
             {searchQuery ? "No comments match your search." : "No comments yet."}
           </p>
         )}

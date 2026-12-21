@@ -16,7 +16,8 @@ import {
 import { cn, formatTime } from "@/lib/utils";
 import { IconButton } from "@/components/affect/icon-button";
 import { Timecode } from "@/components/shared/timecode";
-import { cutAt, mergedCuts, toEditTime, toSourceTime } from "@/lib/cuts";
+import { mediaAspect } from "@/lib/aspect";
+import { afterCutSeconds, cutAt, mergedCuts, toEditTime, toSourceTime } from "@/lib/cuts";
 import { api } from "@/lib/api";
 import { useReviewStore, useFormatPosition, type TimeFormat } from "@/stores/review-store";
 import { useVideoPlayer } from "@/hooks/use-video-player";
@@ -24,7 +25,8 @@ import { resolveStreamUrl } from "@/components/share/share-stream";
 import { useReview } from "./review-provider";
 import { usePlaybackHold } from "./use-playback-hold";
 import { PlaybackIcon } from "./playback-icon";
-import { CutSummary } from "./cut-summary";
+import { menuItemClass } from "@/components/ui/surface";
+import { TimelineChoice } from "./cut-summary";
 import { VideoAmbient } from "./video-ambient";
 import { ProgressBar, releaseFocus } from "./progress-bar";
 import type { Comment } from "@/types";
@@ -39,12 +41,12 @@ interface VideoPlayerProps {
   assetId: string;
   comments?: Comment[];
   target?: number | null;
-  onTargetChange?: (seconds: number | null) => void;
   overlay?: React.ReactNode;
   className?: string;
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
   initialStreamUrl?: string | null;
   poster?: string | null;
+  still?: string | null;
 }
 
 const SPEED_OPTIONS = [1, 1.25, 1.5, 2, 4, 8, 16] as const;
@@ -53,11 +55,11 @@ export function VideoPlayer({
   assetId,
   comments = [],
   target = null,
-  onTargetChange,
   overlay,
   className,
   initialStreamUrl,
   poster,
+  still,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
@@ -69,12 +71,14 @@ export function VideoPlayer({
   const isDrawingMode = useReviewStore((s) => s.isDrawingMode);
   const timeFormat = useReviewStore((s) => s.timeFormat);
   const setTimeFormat = useReviewStore((s) => s.setTimeFormat);
-  const versionId = useReviewStore((s) => s.currentVersion?.id);
+  const version = useReviewStore((s) => s.currentVersion);
+  const versionId = version?.id;
   const { registerPauseHandler, shareToken } = useReview();
   const [timeFormatOpen, setTimeFormatOpen] = useState(false);
   const timeFormatRef = useRef<HTMLDivElement>(null);
   const [qualityOpen, setQualityOpen] = useState(false);
-  const [aspect, setAspect] = useState(16 / 9);
+  const [measuredAspect, setMeasuredAspect] = useState<number | null>(null);
+  const aspect = measuredAspect ?? mediaAspect({ latest_version: version });
   const stageRef = useRef<HTMLDivElement>(null);
   // A press on the picture that only dismissed a dropdown must not also toggle
   // playback. Cleared at the next stage pointerdown, so a right-click or a drag
@@ -133,7 +137,7 @@ export function VideoPlayer({
     videoRef,
     isPlaying,
     currentTime,
-    duration,
+    duration: loadedDuration,
     buffered,
     volume,
     isMuted,
@@ -153,6 +157,10 @@ export function VideoPlayer({
     toggleFullscreen,
   } = player;
 
+  const fileDuration = version?.files?.find((f) => f.duration_seconds)?.duration_seconds ?? 0;
+  const duration = loadedDuration || fileDuration;
+  const runtime = fileDuration || loadedDuration;
+
   const activeQuality = qualityLevels.find(level => level.index === currentQuality)?.label ?? resolution;
   const selectedLabel = qualityLevels.find(level => level.index === selectedQuality)?.label;
   const qualityLabel = selectedLabel || activeQuality || "Auto";
@@ -168,6 +176,7 @@ export function VideoPlayer({
   // Edit view plays the video as it will be cut: the bar and clock run on
   // after-cut time and playback jumps over each cut. Source view is untouched.
   const cuts = useMemo(() => mergedCuts(comments, duration), [comments, duration]);
+  const after = afterCutSeconds(runtime, cuts);
   const editCuts = editView && cuts.length > 0 ? cuts : null;
   const elapsed = editCuts ? toEditTime(currentTime, editCuts) : currentTime;
   const total = editCuts ? toEditTime(duration, editCuts) : duration;
@@ -314,7 +323,7 @@ export function VideoPlayer({
   function updateFrame(event: React.SyntheticEvent<HTMLVideoElement>) {
     const { videoWidth, videoHeight } = event.currentTarget;
     if (!videoWidth || !videoHeight) return;
-    setAspect(videoWidth / videoHeight);
+    setMeasuredAspect(videoWidth / videoHeight);
     setResolution(`${Math.min(videoWidth, videoHeight)}p`);
   }
 
@@ -324,7 +333,7 @@ export function VideoPlayer({
     }
   }, [toggleFullscreen]);
 
-  const playerView = (
+  return (
     <div
       ref={containerRef}
       style={{ "--video-aspect": aspect } as React.CSSProperties}
@@ -363,6 +372,7 @@ export function VideoPlayer({
             onEmptied={() => setResolution("")}
             className={cn("absolute inset-0 h-full w-full object-contain", isDrawingMode && "pointer-events-none")}
             poster={poster ?? undefined}
+            style={still ? { background: `center / contain no-repeat url("${still}")` } : undefined}
             playsInline
             preload="metadata"
             loop={loop}
@@ -370,15 +380,15 @@ export function VideoPlayer({
           {overlay && <div className="absolute inset-0 overflow-hidden">{overlay}</div>}
         </div>
 
-        {!qualityOpen && !isPlaying && !isLoading && !error && !isDrawingMode && currentTime === 0 && (
-          <span aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center">
+        {!qualityOpen && !isPlaying && !isLoading && !error && !isDrawingMode && loadedDuration > 0 && currentTime === 0 && (
+          <span aria-hidden className="animate-ff-fade-in pointer-events-none absolute inset-0 grid place-items-center">
             <span className="grid h-12 w-12 place-items-center rounded-full bg-black/50 text-white sm:h-16 sm:w-16">
               <Play size={22} fill="currentColor" />
             </span>
           </span>
         )}
         {isLoading && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div className="appear-late absolute inset-0 flex items-center justify-center pointer-events-none">
             <span className="rounded bg-black/60 px-2 py-1 text-[12px] text-white/80">Loading…</span>
           </div>
         )}
@@ -424,6 +434,7 @@ export function VideoPlayer({
           comments={comments}
           streamUrl={streamUrl}
           cuts={editCuts}
+          limit={target !== null && after > target ? toSourceTime(target, cuts) : null}
           onSeek={seek}
         />
         <div className="relative flex shrink-0 items-center" ref={timeFormatRef}>
@@ -459,10 +470,7 @@ export function VideoPlayer({
             </button>
           )}
           {timeFormatOpen && (
-            <div className="video-popover origin-bottom animate-ff-pop-in review-desktop left-1/2 w-48 -translate-x-1/2">
-              <div className="px-2 py-1.5 text-[12px] text-text-tertiary">
-                Time format
-              </div>
+            <div className="video-popover origin-bottom animate-ff-pop-in review-desktop left-1/2 w-40 -translate-x-1/2">
               {(
                 [
                   { id: "frames" as TimeFormat, label: "Frames" },
@@ -473,10 +481,9 @@ export function VideoPlayer({
                 <button
                   key={item.id}
                   className={cn(
-                    "flex w-full items-center justify-between px-3 py-2 text-[13px] transition-colors",
-                    timeFormat === item.id
-                      ? "text-text-primary"
-                      : "text-text-secondary hover:bg-bg-hover",
+                    menuItemClass,
+                    "justify-between",
+                    timeFormat === item.id && "font-semibold !text-text-primary",
                   )}
                   onClick={() => {
                     setTimeFormat(item.id);
@@ -484,9 +491,7 @@ export function VideoPlayer({
                   }}
                 >
                   {item.label}
-                  {timeFormat === item.id && (
-                    <Check className="h-4 w-4 text-accent" />
-                  )}
+                  {timeFormat === item.id && <Check />}
                 </button>
               ))}
             </div>
@@ -506,13 +511,7 @@ export function VideoPlayer({
           {!shareToken && <IconButton icon={<Repeat />} label="Loop" pressed={loop} onClick={() => setLoop(p => !p)} />}
         </div>
         {cuts.length > 0 && (
-          <CutSummary
-            cuts={cuts}
-            duration={duration}
-            target={target}
-            onTargetChange={isFullscreen ? undefined : onTargetChange}
-            timeline={{ edited: editView, onChange: setEditView }}
-          />
+          <TimelineChoice after={after} duration={runtime} edited={editView} onChange={setEditView} />
         )}
         {qualityLevels.length > 1 ? (
           <Dialog.Root open={qualityOpen} onOpenChange={setQualityOpen}>
@@ -547,7 +546,7 @@ export function VideoPlayer({
                       }}
                     >
                       {level.label}
-                      {selectedQuality === level.index && <Check size={16} className="text-accent" />}
+                      {selectedQuality === level.index && <Check size={15} />}
                     </button>
                   ))}
                 </div>
@@ -569,14 +568,5 @@ export function VideoPlayer({
         />
       </div>
     </div>
-  );
-
-  return (
-    <>
-      {playerView}
-      {!isFullscreen && onTargetChange && !cuts.length && (
-        <CutSummary cuts={cuts} duration={duration} target={target} onTargetChange={onTargetChange} />
-      )}
-    </>
   );
 }

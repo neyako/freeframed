@@ -154,7 +154,7 @@ describe("QuickShare", () => {
   it("renders the drop zone", () => {
     renderQuickShare();
 
-    expect(screen.getByText("Drop a video here")).toBeInTheDocument();
+    expect(screen.getByText("Drop video")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Choose video" }),
     ).toBeInTheDocument();

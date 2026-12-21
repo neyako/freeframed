@@ -156,6 +156,7 @@ export default function ProjectsPage() {
 
   const {
     data: projects,
+    error,
     isLoading,
     mutate,
   } = useSWR<Project[]>("/projects", () => api.get<Project[]>("/projects"));
@@ -284,6 +285,8 @@ export default function ProjectsPage() {
 
       {isLoading ? (
         <p className="text-[13px] text-text-tertiary">Loading…</p>
+      ) : !projects && error ? (
+        <EmptyState title="Couldn't load your projects." action={{ label: "Retry", onClick: () => void mutate() }} />
       ) : !projects || projects.length === 0 ? (
         <EmptyState
           title="No projects yet."

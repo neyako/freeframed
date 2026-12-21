@@ -19,6 +19,7 @@ import {
 import { cn } from "@/lib/utils";
 import { StorageMeter } from "@/components/dashboard/storage-meter";
 import { api, ApiError } from "@/lib/api";
+import { openClip, wallArrived } from "@/lib/clip-transition";
 import { findVersionCandidate } from "@/lib/version-match";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,6 +40,7 @@ import { loadLink } from "@/components/review/share-link-requests";
 import type { ManagedShareLink } from "@/components/review/share-targets";
 import { ProjectMembersDialog } from "@/components/projects/project-members-dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/shared/empty-state";
 import { useToast } from "@/components/shared/toast";
 import { usePageTitle } from "@/hooks/use-page-title";
 import type { Project, AssetResponse, User, Folder } from "@/types";
@@ -162,12 +164,17 @@ export default function ProjectDetailPage() {
     : "folder_id=root";
   const {
     data: assets,
+    error: assetsError,
     isLoading: loadingAssets,
     mutate: mutateAssets,
   } = useSWR<AssetResponse[]>(
     showTrash || Boolean(projectError) ? null : `/projects/${projectId}/assets?${folderParam}`,
     (key: string) => api.get<AssetResponse[]>(key),
   );
+
+  React.useLayoutEffect(() => {
+    if (assets) wallArrived();
+  }, [assets]);
 
   const { data: subfolders, mutate: mutateSubfolders } = useSWR<Folder[]>(
     showTrash || Boolean(projectError)
@@ -506,6 +513,8 @@ export default function ProjectDetailPage() {
                 </div>
               )}
             </div>
+          ) : assetsError && !assets ? (
+            <EmptyState title="Couldn't load these files." action={{ label: "Retry", onClick: () => void mutateAssets() }} />
           ) : (
             <AssetGrid
               assets={assets ?? []}
@@ -520,7 +529,7 @@ export default function ProjectDetailPage() {
               fileSizes={fileSizes}
               onUpload={() => uploadInputRef.current?.click()}
               onAssetOpen={(asset) =>
-                router.push(`/projects/${projectId}/assets/${asset.id}`)
+                openClip(asset as AssetResponse, () => router.push(`/projects/${projectId}/assets/${asset.id}`))
               }
               onFolderOpen={(folder) => handleSelectFolder(folder.id)}
               onFolderRename={async (id, name) => {

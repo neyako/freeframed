@@ -18,7 +18,7 @@ import type { Project } from "@/types";
 
 const QUICK_SHARE_NAME = "Quick Shares";
 
-export function QuickShare() {
+export function QuickShare({ disabled = false }: { disabled?: boolean }) {
   const inputRef = React.useRef<HTMLInputElement>(null);
   const projectRequestRef = React.useRef<Promise<Project> | null>(null);
   const [project, setProject] = React.useState<Project | null>(null);
@@ -65,7 +65,7 @@ export function QuickShare() {
   }, [ensureQuickShareProject]);
 
   async function handleFile(file: File | null) {
-    if (!file) return;
+    if (!file || disabled) return;
     if (!file.type.startsWith("video/")) {
       setFileError("Choose a video file.");
       return;
@@ -125,7 +125,7 @@ export function QuickShare() {
   };
 
   return (
-    <section aria-labelledby="quick-share" className="space-y-3">
+    <section aria-labelledby="quick-share" className="contents">
       <div
         data-drop-zone
         data-drag={dragKind ?? undefined}
@@ -134,25 +134,30 @@ export function QuickShare() {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          "relative flex min-h-24 items-center justify-between gap-2 rounded-xl border border-border-strong bg-bg-secondary px-4 py-4 transition-colors hover:border-text-tertiary focus-within:border-border-focus sm:min-h-[180px] sm:flex-col sm:justify-center sm:gap-3 sm:border-dashed sm:text-center",
+          "wall-tile flex flex-col items-center justify-center gap-2 border border-dashed border-border-strong text-center transition-[color,background-color,border-color,opacity] hover:border-text-tertiary focus-within:border-border-focus",
+          disabled && "pointer-events-none opacity-40",
           dragKind === "video" && "border-accent bg-accent/10",
           dragKind === "other" && "border-status-error",
         )}
       >
-        <div>
-          <h2 id="quick-share" className="text-lg font-semibold tracking-tight sm:text-xl">Quick share</h2>
-          <p aria-live="polite" className="mt-0.5 text-[13px] text-text-secondary">
-            {dragKind === "video" ? "Release to upload" : dragKind === "other" ? "Videos only" : (
-              <>
-                <span className="hidden sm:inline sm:pointer-coarse:hidden">Drop a video here</span>
-                <span className="sm:hidden sm:pointer-coarse:inline">Tap to upload</span>
-              </>
-            )}
-          </p>
-        </div>
-        <Button type="button" className="h-10 shrink-0 after:absolute after:inset-0" onClick={() => inputRef.current?.click()}>
-          <Upload /> Choose video
-        </Button>
+        <h2 id="quick-share" className="sr-only">Quick share</h2>
+        <Upload size={18} aria-hidden />
+        <p aria-live="polite" className="px-2 text-[13px] font-semibold">
+          {dragKind === "video" ? "Release to upload" : dragKind === "other" ? "Videos only" : (
+            <>
+              <span className="pointer-coarse:hidden">Drop video</span>
+              <span className="hidden pointer-coarse:inline">Upload video</span>
+            </>
+          )}
+        </p>
+        <button
+          type="button"
+          disabled={disabled}
+          className="absolute inset-0 rounded-[inherit]"
+          onClick={() => inputRef.current?.click()}
+        >
+          <span className="sr-only">Choose video</span>
+        </button>
         <input
           ref={inputRef}
           type="file"
@@ -166,10 +171,10 @@ export function QuickShare() {
         />
       </div>
 
-      {message && <p role="alert" className="text-sm text-status-error">{message}</p>}
+      {message && <p role="alert" className="wall-row text-sm text-status-error">{message}</p>}
 
       {activeUpload && (
-        <div className="space-y-1.5">
+        <div className="wall-row space-y-1.5">
           <div className="flex items-center gap-3 text-[13px]">
             <p className="min-w-0 flex-1 truncate text-text-primary">{activeUpload.fileName}</p>
             <span className="tabular-nums text-[12px] text-text-tertiary">
@@ -186,7 +191,7 @@ export function QuickShare() {
       )}
 
       {assetUrl && assetId && (
-        <div className="flex items-center gap-2">
+        <div className="wall-row flex items-center gap-2">
           <p className="min-w-0 flex-1 truncate font-mono text-[12px] text-text-secondary">{assetUrl}</p>
           <CopyButton text={assetUrl} disabled={false} />
           <Button asChild variant="secondary" size="sm">

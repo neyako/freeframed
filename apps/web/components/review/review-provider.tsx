@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import { api, ApiError } from "@/lib/api";
+import { openedAsset } from "@/lib/clip-transition";
 import { useReviewStore } from "@/stores/review-store";
 import type { CommentWithReplies } from "@/hooks/use-comments";
 import type { AssetResponse, AssetVersion } from "@/types";
@@ -114,6 +115,12 @@ function getRefreshedCurrentVersion(
     : undefined;
 }
 
+function getKnownAsset(assetId: string): AssetResponse | null {
+  return useReviewStore.getState().currentVersion?.asset_id === assetId
+    ? openedAsset(assetId)
+    : null;
+}
+
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 interface ReviewProviderProps {
@@ -129,10 +136,12 @@ export function ReviewProvider({
   shareSession,
   children,
 }: ReviewProviderProps) {
-  const [asset, setAsset] = useState<AssetResponse | null>(null);
-  const [versions, setVersions] = useState<AssetVersion[]>([]);
+  const [asset, setAsset] = useState(() => (shareToken ? null : getKnownAsset(assetId)));
+  const [versions, setVersions] = useState<AssetVersion[]>(() =>
+    asset?.latest_version ? [asset.latest_version] : [],
+  );
   const [comments, setComments] = useState<CommentWithReplies[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!asset);
   const [error, setError] = useState<string | null>(null);
   const pauseHandlerRef = useRef<(() => void) | null>(null);
 
@@ -142,7 +151,7 @@ export function ReviewProvider({
 
   // Track whether component is still mounted to avoid state updates after unmount
   const mountedRef = useRef(true);
-  const loadedAssetIdRef = useRef<string | null>(null);
+  const loadedAssetIdRef = useRef<string | null>(asset?.id ?? null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -336,12 +345,12 @@ export function ReviewProvider({
   }, [assetId, shareToken, shareSessionQuery, setCurrentVersion]);
 
   useEffect(() => {
-    setIsLoading(true);
+    if (loadedAssetIdRef.current !== assetId) setIsLoading(true);
     setError(null);
     fetchAsset().finally(() => {
       if (mountedRef.current) setIsLoading(false);
     });
-  }, [fetchAsset]);
+  }, [assetId, fetchAsset]);
 
   // Refetches when the viewer switches version — comments are per version.
   useEffect(() => {
