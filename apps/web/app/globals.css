@@ -547,6 +547,7 @@ button.video-resolution { color: var(--text-primary); display: inline-flex; alig
   .timeline-choice button { flex-direction: column; line-height: 14px; gap: 0; padding-inline: 8px; }
 }
 
+.video-timeline .cut-hatch { background-color: var(--bg-primary); }
 .video-timeline [data-track] { height: 5px; }
 .video-timeline [data-playhead] { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg-primary); }
 .video-timeline [data-markers] { position: absolute; top: calc(50% + 7px); margin: 0; height: 14px; }

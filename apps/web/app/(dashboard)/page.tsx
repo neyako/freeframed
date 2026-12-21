@@ -103,6 +103,7 @@ function ClipTile({ asset, onDelete }: ClipTileProps) {
           <img
             src={asset.thumbnail_url}
             alt=""
+            draggable={false}
             loading="lazy"
             onError={() => setImgError(true)}
             className={pending ? "h-full w-full object-cover opacity-30" : "h-full w-full object-cover"}

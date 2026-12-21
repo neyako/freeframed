@@ -336,7 +336,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             assetId={asset.id}
             comments={comments}
             still={currentVersion.id === asset.latest_version?.id ? asset.thumbnail_url : null}
-            target={target}
+            target={commentsLoading ? null : target}
             className="flex-1 min-h-0"
             overlay={
               <>

@@ -171,8 +171,6 @@
     transition-duration: 70ms;
   }
 
-  [data-drop-zone] > .ff-button:active { scale: none; }
-  [data-drop-zone] > .ff-button:active svg { translate: 0 1px; }
   [data-drop-zone] svg, .note-reply svg, .composer-send svg { transition: translate var(--motion-enter); }
   [data-drop-zone][data-drag=video] svg { translate: 0 -3px; }
   [data-drop-zone] ~ *, .discussion-note [data-comment-id], .review-composer [data-note-tools] {
