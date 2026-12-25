@@ -59,7 +59,7 @@ interface ApprovalBarProps {
 interface RejectNoteProps {
   onConfirm: (note: string) => Promise<void>
   onCancel: () => void
-  /** "Send to Claude" when an agent made this version: it wakes on this */
+  /** "Send to devbox" when an agent made this version: it wakes on this */
   confirmLabel: string
 }
 

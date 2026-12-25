@@ -10,7 +10,9 @@ from fastapi import HTTPException
 from apps.api.middleware.auth import get_current_user
 from apps.api.models.project import ProjectRole
 from apps.api.models.user import UserStatus
-from apps.api.routers import agents, approvals, projects
+from apps.api.routers import agents, approvals, comments, projects
+from apps.api.schemas.agent import AgentName
+from apps.api.schemas.comment import CommentCreate
 from apps.api.schemas.project import ProjectCreate
 from apps.api.schemas.approval import ApprovalCreate
 from apps.api.services import agent_service
@@ -19,7 +21,7 @@ from apps.api.services.permissions import require_project_role
 
 def _agent(**kw):
     return SimpleNamespace(
-        id=uuid.uuid4(), name="Claude", is_agent=True, is_superadmin=False,
+        id=uuid.uuid4(), name="Agent", is_agent=True, is_superadmin=False,
         status=UserStatus.active, deleted_at=None, **kw,
     )
 
@@ -53,15 +55,6 @@ def test_deactivated_agent_token_is_rejected():
     assert agent_service.user_for_api_token(db, "ffd_secret") is None
 
 
-def test_issued_token_is_stored_only_as_its_hash():
-    agent = _agent(api_token_hash=None)
-    token = agent_service.issue_token(agent)
-
-    assert token.startswith("ffd_")
-    assert agent.api_token_hash == agent_service.hash_token(token)
-    assert token not in agent.api_token_hash
-
-
 def test_agent_is_editor_on_every_project_but_never_owner():
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = None  # not a member
@@ -92,60 +85,50 @@ def test_agent_cannot_create_a_project_and_become_its_owner(call):
     assert exc.value.status_code == 403
 
 
-def _agent_db(found):
+def test_each_connection_is_a_new_agent_login_with_its_token_stored_as_a_hash():
     db = MagicMock()
-    db.query.return_value.filter.return_value.filter.return_value.first.return_value = found
-    db.query.return_value.filter.return_value.first.return_value = found
-    return db
+    first = agents.connect_agent(db, SimpleNamespace(id=uuid.uuid4()))
+    second = agents.connect_agent(db, SimpleNamespace(id=uuid.uuid4()))
+
+    added = [c.args[0] for c in db.add.call_args_list]
+    assert [(a.name, a.avatar_url, a.is_agent) for a in added] == [("Agent", "/agents/agent.svg", True)] * 2
+    assert added[0].email != added[1].email
+    assert first.token.startswith("ffd_") and first.token != second.token
+    assert added[0].api_token_hash == agent_service.hash_token(first.token)
+    assert added[0].password_hash is None
 
 
-def test_connecting_a_preset_returns_the_token_once():
-    db = _agent_db(None)
+def test_login_names_the_agent_after_its_machine():
+    agent = _agent(created_at=datetime.now(timezone.utc))
+    resp = agents.name_agent(AgentName(name="devbox"), MagicMock(), agent)
+    assert resp.name == agent.name == "devbox"
 
-    resp = agents.connect_agent("claude", db, SimpleNamespace(id=uuid.uuid4()))
-
-    added = db.add.call_args.args[0]
-    assert added.is_agent is True
-    assert (added.name, added.email, added.avatar_url) == (
-        "Claude", "claude@agents.freeframed.local", "/agents/claude.svg")
-    assert added.password_hash is None
-    assert added.api_token_hash == agent_service.hash_token(resp.token)
-    assert resp.agent.connected_at is not None
-
-
-def test_connecting_a_connected_preset_conflicts():
-    db = _agent_db(_agent(api_token_hash="abc"))
     with pytest.raises(HTTPException) as exc:
-        agents.connect_agent("claude", db, SimpleNamespace(id=uuid.uuid4()))
-    assert exc.value.status_code == 409
-
-
-def test_reconnecting_a_removed_preset_revives_the_same_account():
-    removed = _agent(api_token_hash=None)
-    removed.deleted_at = datetime.now(timezone.utc)
-    db = _agent_db(removed)
-
-    resp = agents.connect_agent("gemini", db, SimpleNamespace(id=uuid.uuid4()))
-
-    db.add.assert_not_called()
-    assert removed.deleted_at is None
-    assert removed.api_token_hash == agent_service.hash_token(resp.token)
-
-
-def test_unknown_preset_is_404():
-    with pytest.raises(HTTPException) as exc:
-        agents.connect_agent("grok", MagicMock(), SimpleNamespace(id=uuid.uuid4()))
-    assert exc.value.status_code == 404
+        agents.name_agent(AgentName(name="x"), MagicMock(), SimpleNamespace(is_agent=False))
+    assert exc.value.status_code == 403
 
 
 def test_removing_an_agent_revokes_its_token():
     agent = _agent(api_token_hash="abc")
-    db = _agent_db(agent)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = agent
 
-    agents.remove_agent("claude", db, SimpleNamespace(id=uuid.uuid4()))
+    agents.remove_agent(agent.id, db, SimpleNamespace(id=uuid.uuid4()))
 
     assert agent.api_token_hash is None
     assert agent.deleted_at is not None
+
+
+def test_agent_cannot_post_a_general_note(monkeypatch):
+    for helper in ("_get_asset", "_require_can_comment", "_get_active_version"):
+        monkeypatch.setattr(comments, helper, MagicMock())
+    db = MagicMock()
+    body = CommentCreate(version_id=uuid.uuid4(), body="v12: what changed")
+
+    with pytest.raises(HTTPException) as exc:
+        comments.create_comment(uuid.uuid4(), body, db, _agent())
+    assert exc.value.status_code == 403
+    db.add.assert_not_called()
 
 
 def test_cli_files_ship_where_the_router_serves_them():

@@ -9,10 +9,11 @@ const mocks = vi.hoisted(() => ({
   user: null as unknown,
   get: vi.fn(),
   post: vi.fn(),
+  delete: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
-  api: { get: mocks.get, post: mocks.post, put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  api: { get: mocks.get, post: mocks.post, put: vi.fn(), patch: vi.fn(), delete: mocks.delete },
 }))
 
 vi.mock('@/stores/auth-store', () => ({
@@ -85,18 +86,24 @@ describe('SettingsPage', () => {
     expect(await screen.findByRole('button', { name: 'Reactivate' })).toBeInTheDocument()
   })
 
-  it('connects a preset agent and shows its one-time setup prompt', async () => {
+  it('connects a machine, shows its one-time setup prompt, and removes one login', async () => {
     mocks.user = owner
-    const claude = { preset: 'claude', name: 'Claude', avatar_url: '/agents/claude.svg', connected_at: null }
-    mocks.get.mockImplementation(async (key: string) => (key === '/agents' ? [claude] : [owner]))
-    mocks.post.mockResolvedValue({ agent: { ...claude, connected_at: '2026-11-08T00:00:00Z' }, token: 'ffd_secret' })
+    const nas = { id: 'a1', name: 'devbox', connected_at: '2026-11-08T00:00:00Z' }
+    const fresh = { id: 'a2', name: 'Agent', connected_at: '2026-12-26T00:00:00Z' }
+    mocks.get.mockImplementation(async (key: string) => (key === '/agents' ? [nas] : [owner]))
+    mocks.post.mockResolvedValue({ agent: fresh, token: 'ffd_secret' })
     renderPage()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Agents' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+    expect(await screen.findByText('devbox')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Connect a machine' }))
 
-    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/agents/claude'))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/agents'))
     expect(await screen.findByText(/--token ffd_secret/)).toBeInTheDocument()
     expect(screen.getByText(/\/cli\/ffd -o ~\/.local\/bin\/ffd/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove devbox' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith('/agents/a1'))
   })
 })

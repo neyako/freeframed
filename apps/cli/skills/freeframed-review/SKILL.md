@@ -11,19 +11,19 @@ CLI is your whole interface. Run `ffd <command> -h` for flags.
 ## Setup check
 
 Run `ffd projects`. If `ffd` is missing or says "Not configured", ask the user
-to open freeframed Settings > Agents, press Connect (or New token) on your
-agent, and paste you the setup prompt. It installs `ffd` from their freeframed
-and logs you in. Never print the token back.
+to open freeframed Settings > Agents, press Connect a machine, and paste you the
+setup prompt. It installs `ffd` from their freeframed and logs this machine in,
+for every agent on it. Never print the token back.
 
 ## The loop
 
 1. **Upload.** The first cut creates the asset:
-   `ffd upload <render> --project <project id> --note "<what this cut is>"`.
+   `ffd upload <render> --project <project id>`.
    Every later cut is a new version of that same asset:
-   `ffd upload <render> --asset <asset id> --note "<what changed>"`.
+   `ffd upload <render> --asset <asset id>`.
    Record the asset id (in your project notes or memory) so later sessions can
-   pick the loop back up. The note becomes your first comment on the version, so
-   keep it to the changes, mapped to the comments they answer.
+   pick the loop back up. Don't post a comment that summarizes the version; the
+   reviewer doesn't read those. Answer their comments instead (step 4).
 
 2. **Wait.** Run `ffd wait <asset id> --timeout 6900` as a background command
    and end your turn. Don't poll with your own loops. It returns once the user
@@ -41,7 +41,7 @@ and logs you in. Never print the token back.
      reviewer's marks on it) and reference images. Open every one with Read
      before you act on that comment. The drawing is often the actual note.
    - replies, and the comment `id=` you use for replies.
-   "Your notes" holds your own version notes. Treat replies to them as feedback.
+   "Your notes" holds questions agents asked. Treat replies to them as feedback.
 
 4. **Revise**, render, and upload the next version (step 1). Then answer each
    open comment on the version you just reviewed:

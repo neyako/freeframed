@@ -545,6 +545,13 @@ def create_comment(
     _get_active_version(db, asset.id, body.version_id)
     if body.parent_id is not None:
         raise HTTPException(status_code=400, detail="Use the reply endpoint for replies")
+    if current_user.is_agent and body.timecode_start is None:
+        # Older ffd copies post a version summary right after the upload; nobody reads those
+        raise HTTPException(
+            status_code=403,
+            detail="Agents can't post general notes. Any upload before this finished; "
+                   "reply to a comment, or ask about a moment with a timecode.",
+        )
 
     comment = Comment(
         asset_id=asset_id,

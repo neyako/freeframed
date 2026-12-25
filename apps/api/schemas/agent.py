@@ -1,17 +1,20 @@
+import uuid
 from datetime import datetime
-from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class AgentResponse(BaseModel):
-    """A preset agent; `connected_at` is null until the owner connects it."""
-    preset: str
+    """One machine's ffd login, named after the machine."""
+    id: uuid.UUID
     name: str
-    avatar_url: str
-    connected_at: Optional[datetime] = None
+    connected_at: datetime
 
 
 class AgentTokenResponse(BaseModel):
     agent: AgentResponse
     token: str  # shown once; only its hash is stored
+
+
+class AgentName(BaseModel):
+    name: str = Field(min_length=1, max_length=100)

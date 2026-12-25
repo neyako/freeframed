@@ -1,9 +1,10 @@
-"""Agent accounts (workspace owner only), one per preset. An agent uploads
-cuts, replies to feedback and waits for approval through the ffd CLI.
+"""Agent logins (workspace owner only), one per machine. AI agents upload cuts,
+reply to feedback and wait for approval through the ffd CLI.
 
 The CLI and its guide are served here too (no auth: they're the open-source
 files), so an agent can install ffd straight from the freeframed it talks to.
 """
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,10 +13,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models.user import User, UserStatus
-from ..schemas.agent import AgentResponse, AgentTokenResponse
-from ..services.agent_service import PRESETS, AgentPreset, find_agent, issue_token
-from ..middleware.auth import require_admin
+from ..models.user import User
+from ..schemas.agent import AgentName, AgentResponse, AgentTokenResponse
+from ..services.agent_service import new_agent
+from ..middleware.auth import get_current_user, require_admin
 
 router = APIRouter(tags=["agents"])
 
@@ -23,66 +24,42 @@ router = APIRouter(tags=["agents"])
 _CLI_DIR = Path(__file__).resolve().parents[2] / "cli"
 
 
-def _preset(key: str) -> AgentPreset:
-    preset = PRESETS.get(key)
-    if not preset:
-        raise HTTPException(status_code=404, detail="Unknown agent")
-    return preset
-
-
-def _response(preset: AgentPreset, agent: User | None) -> AgentResponse:
-    return AgentResponse(
-        preset=preset.key,
-        name=preset.name,
-        avatar_url=preset.avatar_url,
-        connected_at=agent.created_at if agent else None,
-    )
+def _response(agent: User) -> AgentResponse:
+    return AgentResponse(id=agent.id, name=agent.name, connected_at=agent.created_at)
 
 
 @router.get("/agents", response_model=list[AgentResponse])
 def list_agents(db: Session = Depends(get_db), _: User = Depends(require_admin)):
-    return [_response(p, find_agent(db, p)) for p in PRESETS.values()]
+    agents = db.query(User).filter(
+        User.is_agent.is_(True), User.deleted_at.is_(None),
+    ).order_by(User.created_at).all()
+    return [_response(a) for a in agents]
 
 
-@router.post("/agents/{preset}", response_model=AgentTokenResponse, status_code=status.HTTP_201_CREATED)
-def connect_agent(preset: str, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
-    p = _preset(preset)
-    agent = find_agent(db, p, include_deleted=True)
-    if agent and agent.deleted_at is None:
-        raise HTTPException(status_code=409, detail=f"{p.name} is already connected; issue a new token instead")
-    now = datetime.now(timezone.utc)
-    if agent:
-        # Removed before: bring the same account back so its old comments stay its own
-        agent.deleted_at = None
-        agent.created_at = now
-    else:
-        agent = User(email=p.email, is_agent=True, email_verified=True, created_at=now)
-        db.add(agent)
-    agent.name = p.name
-    agent.avatar_url = p.avatar_url
-    agent.status = UserStatus.active
-    agent.invited_by_id = admin.id
-    token = issue_token(agent)
+@router.post("/agents", response_model=AgentTokenResponse, status_code=status.HTTP_201_CREATED)
+def connect_agent(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    agent, token = new_agent(admin.id)
+    db.add(agent)
     db.commit()
-    return AgentTokenResponse(agent=_response(p, agent), token=token)
+    return AgentTokenResponse(agent=_response(agent), token=token)
 
 
-@router.post("/agents/{preset}/token", response_model=AgentTokenResponse)
-def rotate_agent_token(preset: str, db: Session = Depends(get_db), _: User = Depends(require_admin)):
-    """Issue a new token; the old one stops working immediately."""
-    p = _preset(preset)
-    agent = find_agent(db, p)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"{p.name} isn't connected")
-    token = issue_token(agent)
+@router.put("/agents/me", response_model=AgentResponse)
+def name_agent(body: AgentName, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """`ffd login` names the agent after its machine."""
+    if not user.is_agent:
+        raise HTTPException(status_code=403, detail="Only for agent tokens")
+    user.name = body.name
     db.commit()
-    return AgentTokenResponse(agent=_response(p, agent), token=token)
+    return _response(user)
 
 
-@router.delete("/agents/{preset}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_agent(preset: str, db: Session = Depends(get_db), _: User = Depends(require_admin)):
-    """Revoke the agent. Its uploads and comments stay, under its name."""
-    agent = find_agent(db, _preset(preset))
+@router.delete("/agents/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_agent(agent_id: uuid.UUID, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Revoke one machine's login. Its uploads and comments stay."""
+    agent = db.query(User).filter(
+        User.id == agent_id, User.is_agent.is_(True), User.deleted_at.is_(None),
+    ).first()
     if agent:
         agent.api_token_hash = None
         agent.deleted_at = datetime.now(timezone.utc)
