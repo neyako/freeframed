@@ -49,4 +49,44 @@ describe('useVideoPlayer', () => {
     })
     expect(useReviewStore.getState().playheadTime).toBe(1.08)
   })
+
+  it('keeps the requested time and asks again when an interrupted seek falls back', () => {
+    let video: HTMLVideoElement
+    function Harness() {
+      const player = useVideoPlayer('http://example.test/video.mp4')
+      return <video ref={(el) => {
+        ;(player.videoRef as { current: HTMLVideoElement | null }).current = el
+        if (el) video = el
+      }} />
+    }
+    render(<Harness />)
+    const requests: number[] = []
+    let at = 75
+    let seeking = false
+    Object.defineProperties(video!, {
+      duration: { get: () => 180 },
+      paused: { get: () => true },
+      seeking: { get: () => seeking },
+      currentTime: { get: () => at, set: (t: number) => { requests.push(t); seeking = true } },
+    })
+    const emit = (name: string) => act(() => { video.dispatchEvent(new Event(name)) })
+    const playhead = () => useReviewStore.getState().playheadTime
+
+    act(() => useReviewStore.getState().seekTo(32, true))
+    seeking = false // dropped: still at 1:15
+    emit('timeupdate')
+    emit('seeked')
+    expect(playhead()).toBe(32)
+    expect(requests).toEqual([32, 32])
+
+    at = 32
+    seeking = false
+    emit('seeked')
+    expect(playhead()).toBe(32)
+
+    at = 40 // moving on its own again
+    emit('timeupdate')
+    expect(playhead()).toBe(40)
+    expect(requests).toHaveLength(2)
+  })
 })

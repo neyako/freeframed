@@ -339,6 +339,13 @@
   .guest-prompt form { margin-top: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 
+/* useKeyboardViewport sets these while a phone keyboard covers the page */
+.keyboard-fit {
+  position: relative;
+  top: var(--keyboard-top, 0);
+  height: var(--keyboard-height, 100dvh);
+}
+
 .review-header { --header-height: 70px; height: var(--header-height); }
 .review-phone { display: none; }
 .discussion-heading { min-height: 52px; }
@@ -612,5 +619,6 @@ button.video-resolution { color: var(--text-primary); display: inline-flex; alig
   .review-composer .composer-send > button { justify-self: end; grid-column: 2; grid-row: 1; height: 36px; min-width: 40px; }
   .review-composer [data-note-tools] { grid-column: 1; grid-row: 2; }
   .review-composer .composer-visibility { grid-column: 1 / -1; grid-row: 2; justify-self: end; white-space: nowrap; }
-  .review-composer:not(:focus-within, :active, [data-active]) :is([data-note-tools], .composer-visibility) { display: none; }
+  /* Not on any press: growing under the finger moves the field, and the tap misses it */
+  .review-composer:not(:focus-within, [data-active], :has(:is([data-note-tools], .composer-visibility) :active)) :is([data-note-tools], .composer-visibility) { display: none; }
 }

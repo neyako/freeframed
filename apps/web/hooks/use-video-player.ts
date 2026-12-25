@@ -68,6 +68,8 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
   const lastStoreSyncRef = useRef(0)
+  // Where the last seek should land, until the video gets there
+  const pendingSeekRef = useRef<{ time: number; retries: number } | null>(null)
 
   const setPlayheadTime = useReviewStore((s) => s.setPlayheadTime)
   const seekTarget = useReviewStore((s) => s.seekTarget)
@@ -90,39 +92,37 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
   const pseudoFullscreenRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
+  const seek = useCallback((time: number) => {
+    const video = videoRef.current
+    if (!video) return
+    // iOS Safari can report a NaN duration mid-session; clamping to 0 then
+    // sent every seek back to the start until a reload
+    const clamped = Math.max(0, Math.min(time, video.duration || Infinity))
+    pendingSeekRef.current = { time: clamped, retries: 2 }
+    video.currentTime = clamped
+    setCurrentTime(clamped)
+    setPlayheadTime(clamped)
+  }, [setPlayheadTime])
+
   useEffect(() => {
     if (!seekTarget) return
     const video = videoRef.current
     if (!video) return
-    const dur = video.duration
-    // Allow seek even if duration isn't fully resolved yet (NaN/0)
-    if (dur && Number.isFinite(dur)) {
-      const clamped = Math.max(0, Math.min(seekTarget.time, dur))
-      video.currentTime = clamped
-      setCurrentTime(clamped)
+    const go = () => {
+      seek(seekTarget.time)
       if (seekTarget.pause) {
         video.pause()
         setIsPlaying(false)
       }
-    } else {
-      // Queue seek for after metadata loads
-      const onLoaded = () => {
-        const d = video.duration
-        if (d && Number.isFinite(d)) {
-          const clamped = Math.max(0, Math.min(seekTarget.time, d))
-          video.currentTime = clamped
-          setCurrentTime(clamped)
-          if (seekTarget.pause) {
-            video.pause()
-            setIsPlaying(false)
-          }
-        }
-        video.removeEventListener('loadedmetadata', onLoaded)
-      }
-      video.addEventListener('loadedmetadata', onLoaded)
-      return () => video.removeEventListener('loadedmetadata', onLoaded)
     }
-  }, [seekTarget])
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      go()
+      return
+    }
+    // Queue seek for after metadata loads
+    video.addEventListener('loadedmetadata', go, { once: true })
+    return () => video.removeEventListener('loadedmetadata', go)
+  }, [seekTarget, seek])
 
   // Fullscreen state. Element fullscreen reports through the document, standard
   // or Safari-prefixed (iPadOS, desktop). An iPhone uses a CSS fill (see
@@ -153,7 +153,32 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       setIsLoading(false)
     }
 
+    // Safari's own HLS player can drop a seek that a newer one interrupts and
+    // report the old position again. Ask again rather than show that time.
+    const seekLanded = () => {
+      const pending = pendingSeekRef.current
+      if (!pending) return true
+      if (video.seeking) return false
+      if (Math.abs(video.currentTime - pending.time) > 0.5 && pending.retries > 0) {
+        pending.retries -= 1
+        video.currentTime = pending.time
+        return false
+      }
+      pendingSeekRef.current = null
+      return true
+    }
+
+    const onSeeking = () => {
+      setIsLoading(true)
+      const pending = pendingSeekRef.current
+      // Something else moved the video (a skipped cut, a loop): follow that
+      if (pending && video.seeking && Math.abs(video.currentTime - pending.time) > 0.5) {
+        pendingSeekRef.current = null
+      }
+    }
+
     const onTimeUpdate = () => {
+      if (!seekLanded()) return
       setCurrentTime(video.currentTime)
       const now = performance.now()
       if (video.paused || now - lastStoreSyncRef.current >= 200) {
@@ -166,6 +191,8 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     }
 
     const onSeeked = () => {
+      if (!seekLanded()) return
+      setIsLoading(false)
       lastStoreSyncRef.current = performance.now()
       setCurrentTime(video.currentTime)
       setPlayheadTime(video.currentTime)
@@ -174,7 +201,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     const onPlay = () => { setIsPlaying(true); setActiveAnnotation(null) }
     const onPause = () => {
       setIsPlaying(false)
-      setPlayheadTime(video.currentTime)
+      setPlayheadTime(pendingSeekRef.current?.time ?? video.currentTime)
     }
     const onWaiting = () => setIsLoading(true)
     const onCanPlay = () => setIsLoading(false)
@@ -202,6 +229,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     video.addEventListener('webkitendfullscreen', onLeaveNativeFullscreen)
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
+    video.addEventListener('seeking', onSeeking)
     video.addEventListener('seeked', onSeeked)
     video.addEventListener('play', onPlay)
     video.addEventListener('pause', onPause)
@@ -302,6 +330,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       video.removeEventListener('webkitendfullscreen', onLeaveNativeFullscreen)
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
+      video.removeEventListener('seeking', onSeeking)
       video.removeEventListener('seeked', onSeeked)
       video.removeEventListener('play', onPlay)
       video.removeEventListener('pause', onPause)
@@ -311,6 +340,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       video.removeEventListener('ended', onEnded)
       video.removeEventListener('error', onError)
       video.removeEventListener('progress', onProgress)
+      pendingSeekRef.current = null
 
       if (hlsRef.current) {
         qualityLevelsRef.current = []
@@ -349,17 +379,6 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       video.pause()
     }
   }, [])
-
-  const seek = useCallback((time: number) => {
-    const video = videoRef.current
-    if (!video) return
-    // iOS Safari can report a NaN duration mid-session; clamping to 0 then
-    // sent every seek back to the start until a reload
-    const clamped = Math.max(0, Math.min(time, video.duration || Infinity))
-    video.currentTime = clamped
-    setCurrentTime(clamped)
-    setPlayheadTime(clamped)
-  }, [setPlayheadTime])
 
   const setPlaybackRate = useCallback((rate: number) => {
     const video = videoRef.current

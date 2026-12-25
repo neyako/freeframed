@@ -132,8 +132,18 @@ export function useComments(assetId: string | null, versionId: string | null) {
   // ─── Resolve comment ─────────────────────────────────────────────────────────
 
   async function resolveComment(commentId: string): Promise<void> {
-    await api.post(`/comments/${commentId}/resolve`)
-    await mutate()
+    const all = comments.flatMap((c) => [c, ...(c.replies ?? [])])
+    const resolved = !all.find((c) => c.id === commentId)?.resolved
+    const update = (list: CommentWithReplies[]): CommentWithReplies[] =>
+      list.map((c) => (c.id === commentId ? { ...c, resolved } : { ...c, replies: update(c.replies ?? []) }))
+    // Show it at once; a slow connection otherwise looks like a missed tap
+    await mutate(
+      async () => {
+        await api.post(`/comments/${commentId}/resolve?resolved=${resolved}`)
+        return undefined
+      },
+      { optimisticData: (current) => update(current ?? []), populateCache: false, rollbackOnError: true },
+    )
   }
 
   // ─── Cut toggle (range comments) ─────────────────────────────────────────────

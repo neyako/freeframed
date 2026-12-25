@@ -83,6 +83,14 @@
   .reopenLabel { display: inline; }
 }
 
+/* The keyboard takes half the screen: a new comment keeps the frame, a reply keeps the thread */
+@media (max-width: 559px) {
+  :global([data-keyboard]) .workspace[data-open=true]:has(:global(.review-composer):focus-within) .preview { flex: 1; }
+  :global([data-keyboard]) .discussion:has(:global(.review-composer):focus-within) { flex: none; }
+  :global([data-keyboard]) .discussion:has(:global(.review-composer):focus-within) .threads { display: none; }
+  :global([data-keyboard]) .workspace[data-open=true]:has(:global(.reply-composer)) .preview { display: none; }
+}
+
 @media (max-width: 559px) and (max-height: 560px) {
   .workspace[data-open=true]:has(:global(.reply-composer)) .preview { display: none; }
 }
