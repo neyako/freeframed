@@ -73,6 +73,7 @@ describe('useVideoPlayer', () => {
     const playhead = () => useReviewStore.getState().playheadTime
 
     act(() => useReviewStore.getState().seekTo(32, true))
+    emit('seeking')
     seeking = false // dropped: still at 1:15
     emit('timeupdate')
     emit('seeked')

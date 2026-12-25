@@ -28,7 +28,7 @@ export function useKeyboardViewport(enabled = true) {
         return
       }
       root.dataset.keyboard = ''
-      root.style.setProperty('--keyboard-top', `${viewport.pageTop}px`)
+      root.style.setProperty('--keyboard-top', `${viewport.offsetTop}px`)
       root.style.setProperty('--keyboard-height', `${viewport.height}px`)
       // Making room may have moved the field being typed in out of its scroller
       if (!wasOpen) document.activeElement?.scrollIntoView({ block: 'nearest' })

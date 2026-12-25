@@ -68,8 +68,8 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
   const lastStoreSyncRef = useRef(0)
-  // Where the last seek should land, until the video gets there
-  const pendingSeekRef = useRef<{ time: number; retries: number } | null>(null)
+  // The last seek until it lands, and the positions a dropped one falls back to
+  const pendingSeekRef = useRef<{ time: number; stale: number[]; retries: number } | null>(null)
 
   const setPlayheadTime = useReviewStore((s) => s.setPlayheadTime)
   const seekTarget = useReviewStore((s) => s.seekTarget)
@@ -98,7 +98,9 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
     // iOS Safari can report a NaN duration mid-session; clamping to 0 then
     // sent every seek back to the start until a reload
     const clamped = Math.max(0, Math.min(time, video.duration || Infinity))
-    pendingSeekRef.current = { time: clamped, retries: 2 }
+    const pending = pendingSeekRef.current
+    const stale = pending ? [...pending.stale, pending.time] : [video.currentTime]
+    pendingSeekRef.current = { time: clamped, stale, retries: 2 }
     video.currentTime = clamped
     setCurrentTime(clamped)
     setPlayheadTime(clamped)
@@ -159,7 +161,8 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       const pending = pendingSeekRef.current
       if (!pending) return true
       if (video.seeking) return false
-      if (Math.abs(video.currentTime - pending.time) > 0.5 && pending.retries > 0) {
+      const near = (time: number) => Math.abs(video.currentTime - time) <= 0.5
+      if (!near(pending.time) && pending.stale.some(near) && pending.retries > 0) {
         pending.retries -= 1
         video.currentTime = pending.time
         return false
@@ -168,14 +171,7 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       return true
     }
 
-    const onSeeking = () => {
-      setIsLoading(true)
-      const pending = pendingSeekRef.current
-      // Something else moved the video (a skipped cut, a loop): follow that
-      if (pending && video.seeking && Math.abs(video.currentTime - pending.time) > 0.5) {
-        pendingSeekRef.current = null
-      }
-    }
+    const onSeeking = () => setIsLoading(true)
 
     const onTimeUpdate = () => {
       if (!seekLanded()) return

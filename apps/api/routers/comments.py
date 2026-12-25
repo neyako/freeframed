@@ -545,13 +545,9 @@ def create_comment(
     _get_active_version(db, asset.id, body.version_id)
     if body.parent_id is not None:
         raise HTTPException(status_code=400, detail="Use the reply endpoint for replies")
-    if current_user.is_agent and body.timecode_start is None:
-        # Older ffd copies post a version summary right after the upload; nobody reads those
-        raise HTTPException(
-            status_code=403,
-            detail="Agents can't post general notes. Any upload before this finished; "
-                   "reply to a comment, or ask about a moment with a timecode.",
-        )
+    # Older ffd copies post a version summary after each upload; nobody reads
+    # those. Refusing would make the upload look failed, so save it as deleted.
+    unwanted = current_user.is_agent and body.timecode_start is None
 
     comment = Comment(
         asset_id=asset_id,
@@ -563,6 +559,7 @@ def create_comment(
         body=body.body,
         visibility=body.visibility or "public",
         is_cut=body.is_cut,
+        deleted_at=datetime.now(timezone.utc) if unwanted else None,
     )
     db.add(comment)
     db.flush()
@@ -575,7 +572,8 @@ def create_comment(
         )
         db.add(annotation)
 
-    _send_mention_emails(db, comment, asset, body.body, current_user.name, body.mention_user_ids)
+    if not unwanted:
+        _send_mention_emails(db, comment, asset, body.body, current_user.name, body.mention_user_ids)
 
     if comment.is_cut:
         db.flush()

@@ -107,9 +107,23 @@ function Dropdown({
   className?: string;
   onCloseAutoFocus?: (e: Event) => void;
 }) {
+  const [open, setOpen] = React.useState(false);
+  const touch = React.useRef(false);
   return (
-    <DropdownMenu.Root modal={false}>
-      <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
+    <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger
+        asChild
+        // Radix opens on press; a finger may be starting to scroll the list
+        onPointerDown={(e) => {
+          touch.current = e.pointerType === "touch";
+          if (touch.current) e.preventDefault();
+        }}
+        onClick={() => {
+          if (touch.current) setOpen((prev) => !prev);
+        }}
+      >
+        {trigger}
+      </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           align="end"

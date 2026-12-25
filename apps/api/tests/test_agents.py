@@ -119,16 +119,15 @@ def test_removing_an_agent_revokes_its_token():
     assert agent.deleted_at is not None
 
 
-def test_agent_cannot_post_a_general_note(monkeypatch):
-    for helper in ("_get_asset", "_require_can_comment", "_get_active_version"):
+def test_general_agent_note_is_accepted_but_saved_as_deleted(monkeypatch):
+    for helper in ("_get_asset", "_require_can_comment", "_get_active_version", "_build_comment_response"):
         monkeypatch.setattr(comments, helper, MagicMock())
     db = MagicMock()
-    body = CommentCreate(version_id=uuid.uuid4(), body="v12: what changed")
 
-    with pytest.raises(HTTPException) as exc:
+    for timecode, hidden in ((None, True), (2.0, False)):
+        body = CommentCreate(version_id=uuid.uuid4(), body="v12: what changed", timecode_start=timecode)
         comments.create_comment(uuid.uuid4(), body, db, _agent())
-    assert exc.value.status_code == 403
-    db.add.assert_not_called()
+        assert (db.add.call_args.args[0].deleted_at is not None) is hidden
 
 
 def test_cli_files_ship_where_the_router_serves_them():

@@ -11,7 +11,7 @@ afterEach(() => {
 })
 
 it('fits the page above the keyboard, ignores pinch zoom, and restores on close', () => {
-  const viewport = Object.assign(new EventTarget(), { height: 740, pageTop: 0, scale: 1 })
+  const viewport = Object.assign(new EventTarget(), { height: 740, offsetTop: 0, scale: 1 })
   vi.stubGlobal('visualViewport', viewport)
   Object.defineProperty(root, 'clientHeight', { configurable: true, value: 740 })
   const change = (next: Partial<typeof viewport>) =>
@@ -21,11 +21,11 @@ it('fits the page above the keyboard, ignores pinch zoom, and restores on close'
   change({ height: 370, scale: 2 })
   expect(height()).toBe('')
 
-  change({ height: 410, pageTop: 300, scale: 1 })
+  change({ height: 410, offsetTop: 300, scale: 1 })
   expect(height()).toBe('410px')
   expect(root.style.getPropertyValue('--keyboard-top')).toBe('300px')
 
-  change({ height: 740, pageTop: 0 })
+  change({ height: 740, offsetTop: 0 })
   expect(height()).toBe('')
   expect(root.dataset.keyboard).toBeUndefined()
 
