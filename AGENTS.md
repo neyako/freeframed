@@ -1,6 +1,6 @@
 # AGENTS.md — freeframed
 
-Homelab-first, single-box NAS fork of [FreeFrame](https://github.com/Techiebutler/freeframe) for one creator, their editor, share-link guests, and preset AI agents (`users.is_agent`).
+Homelab-first, single-box NAS fork of [FreeFrame](https://github.com/Techiebutler/freeframe) for one creator, their editor, share-link guests, and AI agents (`users.is_agent`, one login per machine, named after it).
 
 ## Scope boundaries (do not drift)
 

@@ -25,6 +25,7 @@ import { AnnotationCanvas } from '@/components/review/annotation-canvas'
 import { VersionSwitcher } from '@/components/review/version-switcher'
 import { API_URL, fetchShareStreamInfo, handleDownload, resolveStreamUrl } from './share-stream'
 import { ShareWatermark } from './share-watermark'
+import { useKeyboardViewport } from '@/hooks/use-keyboard-viewport'
 import type { CommentWithReplies } from '@/hooks/use-comments'
 import type { SharePermission } from '@/types'
 
@@ -64,6 +65,7 @@ function ShareReviewInner({
   const initialStreamUrl = asset?.stream_url ?? null
   const initialPosterUrl = asset?.thumbnail_url ?? null
   const initialVersionId = asset?.latest_version?.id ?? null
+  useKeyboardViewport()
   const [streamInfo, setStreamInfo] = React.useState<{ url: string; poster: string | null } | null>(null)
   React.useEffect(() => {
     if (!assetId || assetType !== 'video' || !versionReady) return
@@ -209,7 +211,7 @@ function ShareReviewInner({
   }
 
   return (
-    <div className="flex flex-col h-dvh bg-bg-primary text-text-primary">
+    <div className="keyboard-fit flex flex-col bg-bg-primary text-text-primary">
       <header className="review-header flex shrink-0 items-center gap-3 px-3 sm:px-6">
         {onBack ? <IconButton label="Back to folder" icon={<ArrowLeft />} onClick={onBack} /> : (
           <Wordmark showName={false} className="text-lg" />

@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef } from 'react'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { putPartWithProgress } from '@/stores/upload-store'
@@ -82,6 +83,9 @@ function buildSWRKey(assetId: string | null, versionId: string | null): string |
   return `/assets/${assetId}/comments?version_id=${versionId}`
 }
 
+const flatten = (list: CommentWithReplies[]): CommentWithReplies[] =>
+  list.flatMap((c) => [c, ...flatten(c.replies ?? [])])
+
 export function useComments(assetId: string | null, versionId: string | null) {
   const swrKey = buildSWRKey(assetId, versionId)
 
@@ -94,6 +98,7 @@ export function useComments(assetId: string | null, versionId: string | null) {
   )
 
   const comments = data ?? []
+  const resolving = useRef(0)
 
   // ─── Create comment ─────────────────────────────────────────────────────────
 
@@ -132,8 +137,25 @@ export function useComments(assetId: string | null, versionId: string | null) {
   // ─── Resolve comment ─────────────────────────────────────────────────────────
 
   async function resolveComment(commentId: string): Promise<void> {
-    await api.post(`/comments/${commentId}/resolve`)
-    await mutate()
+    const resolved = !flatten(comments).find((c) => c.id === commentId)?.resolved
+    const show = (value: boolean) => {
+      const update = (list: CommentWithReplies[]): CommentWithReplies[] =>
+        list.map((c) => ({ ...c, resolved: c.id === commentId ? value : c.resolved, replies: update(c.replies ?? []) }))
+      return mutate((current) => update(current ?? []), { revalidate: false })
+    }
+    // Show it at once; a slow connection otherwise looks like a missed tap
+    resolving.current += 1
+    void show(resolved)
+    try {
+      await api.post(`/comments/${commentId}/resolve?resolved=${resolved}`)
+    } catch (err) {
+      void show(!resolved)
+      throw err
+    } finally {
+      resolving.current -= 1
+      // Refetching earlier would undo the ones still being saved
+      if (resolving.current === 0) await mutate()
+    }
   }
 
   // ─── Cut toggle (range comments) ─────────────────────────────────────────────

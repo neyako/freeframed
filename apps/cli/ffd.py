@@ -5,10 +5,10 @@ Standard library only, so any agent with a shell can run it:
 
     ffd login --url http://nas:8080 --token ffd_...   # once
     ffd guide                     # how to run the review loop (skill text)
-    ffd upload cut.mp4 --project <id> --note "v1: B-roll, SFX, music pass"
+    ffd upload cut.mp4 --project <id>
     ffd wait <asset>              # blocks until approved or changes requested
     ffd reply <asset> <comment> "Done: swapped the B-roll" --resolve
-    ffd upload cut_v2.mp4 --asset <asset> --note "v2: ..."
+    ffd upload cut_v2.mp4 --asset <asset>
 
 Config: ~/.config/ffd/config.json (from `ffd login`), overridden by FFD_URL,
 FFD_TOKEN and FFD_API_URL (defaults to $FFD_URL/api, the all-in-one layout).
@@ -21,6 +21,7 @@ import json
 import math
 import mimetypes
 import os
+import socket
 import sys
 import threading
 import time
@@ -253,14 +254,20 @@ def gather(client: Client, asset_id: str, version: dict, out: Path | None):
 # ── Commands ───────────────────────────────────────────────────────────────────
 
 def cmd_login(args):
-    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    cfg = {"url": args.url.rstrip("/"), "token": args.token}
-    if args.api_url:
-        cfg["api_url"] = args.api_url.rstrip("/")
-    CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
-    CONFIG_PATH.chmod(0o600)
-    projects = Client(load_config()).get("/projects")
-    print(f"Logged in. {len(projects)} project(s) visible. Config: {CONFIG_PATH}")
+    if args.url and args.token:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        cfg = {"url": args.url.rstrip("/"), "token": args.token}
+        if args.api_url:
+            cfg["api_url"] = args.api_url.rstrip("/")
+        CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
+        CONFIG_PATH.chmod(0o600)
+    elif args.url or args.token or args.api_url:
+        raise FfdError("Pass both --url and --token, or neither to reuse the saved login")
+    client = Client(load_config())
+    machine = socket.gethostname().split(".")[0][:100] or "Agent"
+    client.request("PUT", "/agents/me", {"name": machine})
+    projects = client.get("/projects")
+    print(f"Logged in as {machine}. {len(projects)} project(s) visible. Config: {CONFIG_PATH}")
 
 
 def cmd_guide(args):
@@ -401,8 +408,6 @@ def cmd_upload(args):
 
     asset = client.get(f"/assets/{ids['asset_id']}")
     version = next(v for v in client.get(f"/assets/{ids['asset_id']}/versions") if v["id"] == ids["version_id"])
-    if args.note:
-        client.post(f"/assets/{asset['id']}/comments", {"version_id": version["id"], "body": args.note})
     print(json.dumps({
         "asset_id": asset["id"],
         "version": version["version_number"],
@@ -475,7 +480,7 @@ def cmd_resolve(args):
 
 
 def cmd_comment(args):
-    """Post a note on a version, e.g. a question about a specific moment."""
+    """Ask about a specific moment of a version."""
     client = Client(load_config())
     version = pick_version(client, args.asset, args.version)
     body = {"version_id": version["id"], "body": args.text, "timecode_start": args.at, "timecode_end": args.to}
@@ -487,9 +492,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ffd", description="freeframed for agents: upload cuts, read feedback, wait for approval.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("login", help="save the freeframed URL and agent token")
-    s.add_argument("--url", required=True, help="freeframed web URL, e.g. http://192.168.1.10:3000")
-    s.add_argument("--token", required=True, help="agent token from Settings > Agents")
+    s = sub.add_parser("login", help="log this machine in, for every agent on it; no flags: refresh its name")
+    s.add_argument("--url", help="freeframed web URL, e.g. http://192.168.1.10:3000")
+    s.add_argument("--token", help="agent token from Settings > Agents")
     s.add_argument("--api-url", help="API URL when it isn't <url>/api (dev setups)")
     s.set_defaults(fn=cmd_login)
 
@@ -505,7 +510,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--project", help="new asset in this project")
     s.add_argument("--folder", help="new asset in this folder")
     s.add_argument("--name", help="asset name (default: file name)")
-    s.add_argument("--note", help="what changed; posted as the version's first comment")
     s.set_defaults(fn=cmd_upload)
 
     s = sub.add_parser("status", help="one line: newest version, processing, decision")
@@ -539,10 +543,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--reopen", action="store_true")
     s.set_defaults(fn=cmd_resolve)
 
-    s = sub.add_parser("comment", help="post a note on a version, optionally at a time range")
+    s = sub.add_parser("comment", help="ask about a moment or time range of a version")
     s.add_argument("asset")
     s.add_argument("text")
-    s.add_argument("--at", type=float, help="start, seconds")
+    s.add_argument("--at", type=float, required=True, help="start, seconds")
     s.add_argument("--to", type=float, help="end, seconds")
     s.add_argument("--version", type=int, help="version number (default: newest)")
     s.set_defaults(fn=cmd_comment)

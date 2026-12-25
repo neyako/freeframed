@@ -7,7 +7,7 @@ ffd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ffd)
 
 HUMAN = {"name": "Neyako", "is_agent": False}
-AGENT = {"name": "Claude", "is_agent": True}
+AGENT = {"name": "Agent", "is_agent": True}
 
 
 def _comment(id_, body, start=None, end=None, author=HUMAN, **kw):

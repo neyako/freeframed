@@ -4,6 +4,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
+import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { UploadsPanel } from "@/components/layout/uploads-panel";
@@ -24,6 +25,7 @@ export default function DashboardLayout({
   const fetchUser = useAuthStore((s) => s.fetchUser);
 
   const isAssetViewer = /\/projects\/[^/]+\/assets\/[^/]+/.test(pathname);
+  useKeyboardViewport(isAssetViewer);
 
   React.useEffect(() => {
     fetchUser();
@@ -42,7 +44,7 @@ export default function DashboardLayout({
   }, []);
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-bg-primary">
+    <div className="keyboard-fit flex overflow-hidden bg-bg-primary">
       <main className="flex flex-1 flex-col overflow-hidden">
         {!isAssetViewer && <Header onSearchOpen={() => setCommandOpen(true)} />}
 

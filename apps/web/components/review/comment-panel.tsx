@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   CheckCircle2,
   Scissors,
@@ -21,7 +22,7 @@ import {
   Download,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { menuItemClass, menuItemDangerClass, menuSurfaceClass } from "@/components/ui/surface";
+import { menuContentClass, menuItemClass, menuItemDangerClass, menuSurfaceClass } from "@/components/ui/surface";
 import { cn, copyToClipboard, formatTime, isSendEnter } from "@/lib/utils";
 import { formatSpan } from "@/lib/cuts";
 import { Timecode, TimecodeRange } from "@/components/shared/timecode";
@@ -92,72 +93,55 @@ const REPLY_EMOJIS = [
   "👏",
 ];
 
-function useClickOutside(
-  ref: React.RefObject<HTMLElement | null>,
-  handler: () => void,
-  active: boolean,
-) {
-  React.useEffect(() => {
-    if (!active) return;
-    function handleClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) handler();
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [active, ref, handler]);
-}
-
 // ─── Dropdown wrapper ────────────────────────────────────────────────────────
 
+/** Portaled, so the short scrolling comment list can't clip it. */
 function Dropdown({
-  open,
-  onClose,
+  trigger,
   children,
   className,
-  align = "left",
+  onCloseAutoFocus,
 }: {
-  open: boolean;
-  onClose: () => void;
+  trigger: React.ReactNode;
   children: React.ReactNode;
   className?: string;
-  align?: "left" | "right";
+  onCloseAutoFocus?: (e: Event) => void;
 }) {
-  const ref = React.useRef<HTMLDivElement>(null);
-  const [openUp, setOpenUp] = React.useState(false);
-  useClickOutside(ref, onClose, open);
-
-  // The comment list scrolls and clips; open upward when the menu would run
-  // past its bottom (the last comments sit right above the composer)
-  React.useLayoutEffect(() => {
-    if (!open) {
-      setOpenUp(false);
-      return;
-    }
-    const el = ref.current;
-    let scroller = el?.parentElement;
-    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
-      scroller = scroller.parentElement;
-    }
-    if (el && scroller) {
-      setOpenUp(el.getBoundingClientRect().bottom > scroller.getBoundingClientRect().bottom);
-    }
-  }, [open]);
-
-  if (!open) return null;
-
+  const [open, setOpen] = React.useState(false);
+  const touch = React.useRef(false);
   return (
-    <div
-      ref={ref}
-      className={cn(
-        menuSurfaceClass,
-        "absolute z-50 animate-ff-pop-in",
-        openUp ? "bottom-full mb-1" : "top-full mt-1",
-        align === "right" ? "right-0" : "left-0",
-        className,
-      )}
-    >
-      {children}
-    </div>
+    <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger
+        asChild
+        // Radix opens on press; a finger may be starting to scroll the list
+        onPointerDown={(e) => {
+          touch.current = e.pointerType === "touch";
+          if (touch.current) e.preventDefault();
+        }}
+        onClick={() => {
+          if (touch.current) setOpen((prev) => !prev);
+        }}
+      >
+        {trigger}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={4}
+          collisionPadding={8}
+          className={cn(
+            menuContentClass,
+            "max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto",
+            className,
+          )}
+          onCloseAutoFocus={onCloseAutoFocus}
+          // React bubbles this to the comment, which would seek to it
+          onClick={(e) => e.stopPropagation()}
+        >
+          {children}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }
 
@@ -181,64 +165,62 @@ function CommentMenu({
   onEdit: () => void;
   onDelete: (commentId: string) => Promise<void>;
 }) {
-  const [open, setOpen] = React.useState(false);
+  // Edit focuses its own text box; don't hand focus back to the button
+  const startedEdit = React.useRef(false);
 
   // Only show menu for own comments — others only get emoji reactions
   if (!isOwn) return null;
 
   return (
-    <div className="relative">
-      <button
-        onClick={() => setOpen((p) => !p)}
-        className="h-7 w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
-      >
-        <MoreHorizontal className="h-4 w-4" />
-      </button>
-      <Dropdown
-        open={open}
-        onClose={() => setOpen(false)}
-        align="right"
-        className="w-44"
-      >
-        {canEdit && (
-          <button
-            className={menuItemClass}
-            onClick={() => { onEdit(); setOpen(false) }}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </button>
-        )}
+    <Dropdown
+      className="w-44 min-w-0"
+      onCloseAutoFocus={(e) => {
+        if (startedEdit.current) e.preventDefault();
+        startedEdit.current = false;
+      }}
+      trigger={
         <button
+          aria-label="Comment actions"
+          className="h-7 w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      }
+    >
+      {canEdit && (
+        <DropdownMenu.Item
           className={menuItemClass}
-          onClick={() => {
-            let url: URL
-            if (assetId && window.location.pathname.match(/\/projects\/[^/]+$/)) {
-              url = new URL(`${window.location.pathname}/assets/${assetId}`, window.location.origin)
-            } else {
-              url = new URL(window.location.href)
-            }
-            url.searchParams.set('commentId', commentId)
-            if (versionId) url.searchParams.set('versionId', versionId)
-            void copyToClipboard(url.toString())
-            setOpen(false)
+          onSelect={() => {
+            startedEdit.current = true;
+            onEdit();
           }}
         >
-          <Link2 className="h-3.5 w-3.5" />
-          Copy link
-        </button>
-        <button
-          className={menuItemDangerClass}
-          onClick={() => {
-            onDelete(commentId);
-            setOpen(false);
-          }}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Delete
-        </button>
-      </Dropdown>
-    </div>
+          <Pencil className="h-3.5 w-3.5" />
+          Edit
+        </DropdownMenu.Item>
+      )}
+      <DropdownMenu.Item
+        className={menuItemClass}
+        onSelect={() => {
+          let url: URL
+          if (assetId && window.location.pathname.match(/\/projects\/[^/]+$/)) {
+            url = new URL(`${window.location.pathname}/assets/${assetId}`, window.location.origin)
+          } else {
+            url = new URL(window.location.href)
+          }
+          url.searchParams.set('commentId', commentId)
+          if (versionId) url.searchParams.set('versionId', versionId)
+          void copyToClipboard(url.toString())
+        }}
+      >
+        <Link2 className="h-3.5 w-3.5" />
+        Copy link
+      </DropdownMenu.Item>
+      <DropdownMenu.Item className={menuItemDangerClass} onSelect={() => void onDelete(commentId)}>
+        <Trash2 className="h-3.5 w-3.5" />
+        Delete
+      </DropdownMenu.Item>
+    </Dropdown>
   );
 }
 
@@ -412,7 +394,6 @@ function CommentItem({
     if (hasNewReply) setShowReplies(true);
   }, [hasNewReply]);
 
-  const [showEmojiPicker, setShowEmojiPicker] = React.useState(false);
   const [resolving, setResolving] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
   const [editBody, setEditBody] = React.useState(comment.body);
@@ -493,7 +474,6 @@ function CommentItem({
   }
 
   async function handleQuickEmoji(emoji: string) {
-    setShowEmojiPicker(false);
     const existing = reactionGroups.find((r) => r.emoji === emoji);
     if (existing?.userReacted) await onRemoveReaction?.(comment.id, emoji);
     else await onAddReaction?.(comment.id, emoji);
@@ -560,29 +540,32 @@ function CommentItem({
           )}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {canReact && (
-              <div className={cn("review-desktop opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 transition-opacity", touchActions)}>
-                <button
-                  className="h-[26px] w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
-                  onClick={() => setShowEmojiPicker((p) => !p)}
-                  title="Add reaction"
-                >
-                  <Smile className="h-4 w-4" />
-                </button>
-                <Dropdown open={showEmojiPicker} onClose={() => setShowEmojiPicker(false)} align="right" className="flex gap-0.5">
-                  {QUICK_EMOJIS.map((e) => (
+              <div className={cn("review-desktop opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 transition-opacity", touchActions)}>
+                <Dropdown
+                  className="flex min-w-0 gap-0.5"
+                  trigger={
                     <button
+                      className="h-[26px] w-7 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
+                      title="Add reaction"
+                    >
+                      <Smile className="h-4 w-4" />
+                    </button>
+                  }
+                >
+                  {QUICK_EMOJIS.map((e) => (
+                    <DropdownMenu.Item
                       key={e}
-                      className="h-8 w-8 rounded text-base hover:bg-bg-hover transition-colors"
-                      onClick={() => handleQuickEmoji(e)}
+                      className="grid h-8 w-8 cursor-pointer place-items-center rounded text-base outline-none transition-colors data-[highlighted]:bg-bg-hover"
+                      onSelect={() => void handleQuickEmoji(e)}
                     >
                       {e}
-                    </button>
+                    </DropdownMenu.Item>
                   ))}
                 </Dropdown>
               </div>
             )}
 
-            <div className="opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
+            <div className="opacity-0 group-hover/comment:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100 transition-opacity">
               <CommentMenu
                 isOwn={isOwn}
                 canEdit={!!currentUserId && comment.author_id === currentUserId}
@@ -845,12 +828,10 @@ export function CommentPanel({
   const currentVersion = useReviewStore((s) => s.currentVersion);
 
   // Toolbar state
-  const [sortOpen, setSortOpen] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [sortMode, setSortMode] = React.useState<SortMode>("oldest");
   const [replyingTo, setReplyingTo] = React.useState<string | null>(null);
-  const [exportOpen, setExportOpen] = React.useState(false);
 
   // Jump to a newly-posted own comment once it renders (mobile: it lands
   // below the fold of the scrollable list) and flash-highlight it. First
@@ -960,7 +941,6 @@ export function CommentPanel({
   }
 
   async function handleExport(format: ExportFormat, fps?: number) {
-    setExportOpen(false);
     if (!currentAsset || !currentVersion) return;
     try {
       await exportComments({
@@ -987,107 +967,61 @@ export function CommentPanel({
         </h2>
         <div className="flex items-center gap-0.5">
           <div className="review-desktop flex items-center gap-0.5">
-            <div className="relative">
-              <button
-                className={cn(
-                  "h-[26px] w-[26px] flex items-center justify-center rounded-none transition-colors",
-                  sortOpen
-                    ? "text-text-primary"
-                    : "text-text-tertiary hover:text-text-primary",
-                )}
-                title="Sort"
-                onClick={() => {
-                  setSortOpen((p) => !p);
-                }}
-              >
-                <ArrowUpDown className="h-4 w-4" />
-              </button>
-              <Dropdown
-                open={sortOpen}
-                onClose={() => setSortOpen(false)}
-                align="right"
-                className="w-52"
-              >
-                {[
-                  { id: "oldest" as const, label: "Timeline order" },
-                  { id: "newest" as const, label: "Newest" },
-                  { id: "commenter" as const, label: "Commenter" },
-                  { id: "completed" as const, label: "Completed" },
-                ].map((item) => (
-                  <button
-                    key={item.id}
-                    className={cn(
-                      menuItemClass,
-                      "justify-between",
-                      sortMode === item.id && "font-semibold !text-text-primary",
-                    )}
-                    onClick={() => {
-                      setSortMode(item.id);
-                      setSortOpen(false);
-                    }}
-                  >
-                    {item.label}
-                    {sortMode === item.id && (
-                      <Check className="h-4 w-4" />
-                    )}
-                  </button>
-                ))}
-              </Dropdown>
-            </div>
+            <Dropdown
+              className="w-52"
+              trigger={
+                <button className="h-[26px] w-[26px] flex items-center justify-center rounded-none text-text-tertiary transition-colors hover:text-text-primary data-[state=open]:text-text-primary" title="Sort">
+                  <ArrowUpDown className="h-4 w-4" />
+                </button>
+              }
+            >
+              {[
+                { id: "oldest" as const, label: "Timeline order" },
+                { id: "newest" as const, label: "Newest" },
+                { id: "commenter" as const, label: "Commenter" },
+                { id: "completed" as const, label: "Completed" },
+              ].map((item) => (
+                <DropdownMenu.Item
+                  key={item.id}
+                  className={cn(
+                    menuItemClass,
+                    "justify-between",
+                    sortMode === item.id && "font-semibold !text-text-primary",
+                  )}
+                  onSelect={() => setSortMode(item.id)}
+                >
+                  {item.label}
+                  {sortMode === item.id && <Check className="h-4 w-4" />}
+                </DropdownMenu.Item>
+              ))}
+            </Dropdown>
 
             {showExport && (
-              <div className="relative">
-                <button
-                  className={cn(
-                    "h-[26px] w-[26px] flex items-center justify-center rounded-none transition-colors",
-                    exportOpen
-                      ? "text-text-primary"
-                      : "text-text-tertiary hover:text-text-primary",
-                  )}
-                  title="Export comments"
-                  onClick={() => {
-                    setExportOpen((p) => !p);
-                    setSortOpen(false);
-                  }}
-                >
-                  <Download className="h-4 w-4" />
-                </button>
-                <Dropdown
-                  open={exportOpen}
-                  onClose={() => setExportOpen(false)}
-                  align="right"
-                  className="w-56"
-                >
-                  {currentAsset?.asset_type === "video" && (
-                    <>
-                      <button
-                        className={menuItemClass}
-                        onClick={() => handleExport("edl")}
-                      >
-                        DaVinci Resolve (EDL)
-                      </button>
-                      <button
-                        className={menuItemClass}
-                        onClick={() => handleExport("fcpxml")}
-                      >
-                        Final Cut Pro (FCPXML)
-                      </button>
-                      <button
-                        className={menuItemClass}
-                        onClick={() => handleExport("premiere_xml")}
-                      >
-                        Premiere Pro (XML)
-                      </button>
-                    </>
-                  )}
-                  <button
-                    className={menuItemClass}
-                    onClick={() => handleExport("csv")}
-                  >
-                    CSV
+              <Dropdown
+                className="w-56"
+                trigger={
+                  <button className="h-[26px] w-[26px] flex items-center justify-center rounded-none text-text-tertiary transition-colors hover:text-text-primary data-[state=open]:text-text-primary" title="Export comments">
+                    <Download className="h-4 w-4" />
                   </button>
-                </Dropdown>
-              </div>
+                }
+              >
+                {currentAsset?.asset_type === "video" && (
+                  <>
+                    <DropdownMenu.Item className={menuItemClass} onSelect={() => void handleExport("edl")}>
+                      DaVinci Resolve (EDL)
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className={menuItemClass} onSelect={() => void handleExport("fcpxml")}>
+                      Final Cut Pro (FCPXML)
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className={menuItemClass} onSelect={() => void handleExport("premiere_xml")}>
+                      Premiere Pro (XML)
+                    </DropdownMenu.Item>
+                  </>
+                )}
+                <DropdownMenu.Item className={menuItemClass} onSelect={() => void handleExport("csv")}>
+                  CSV
+                </DropdownMenu.Item>
+              </Dropdown>
             )}
 
             {/* Search */}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { agentSetupPrompt } from '../agent-setup'
 
-const base = { name: 'Claude', token: 'ffd_abc', origin: 'http://192.168.1.20:8080' }
+const base = { token: 'ffd_abc', origin: 'http://192.168.1.20:8080' }
 
 describe('agentSetupPrompt', () => {
   it('installs ffd from the same-origin API in the all-in-one layout', () => {
