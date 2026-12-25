@@ -161,8 +161,9 @@ export function useVideoPlayer(src: string | null): UseVideoPlayerReturn {
       const pending = pendingSeekRef.current
       if (!pending) return true
       if (video.seeking) return false
-      const near = (time: number) => Math.abs(video.currentTime - time) <= 0.5
-      if (!near(pending.time) && pending.stale.some(near) && pending.retries > 0) {
+      const distance = (time: number) => Math.abs(video.currentTime - time)
+      const limit = Math.min(distance(pending.time), 0.5)
+      if (pending.stale.some((time) => distance(time) < limit) && pending.retries > 0) {
         pending.retries -= 1
         video.currentTime = pending.time
         return false

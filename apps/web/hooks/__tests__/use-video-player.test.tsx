@@ -89,5 +89,19 @@ describe('useVideoPlayer', () => {
     emit('timeupdate')
     expect(playhead()).toBe(40)
     expect(requests).toHaveLength(2)
+
+    act(() => useReviewStore.getState().seekTo(40.3, true)) // a short scrub
+    seeking = false // dropped too, right next to the target
+    emit('seeked')
+    expect(playhead()).toBe(40.3)
+    expect(requests.slice(2)).toEqual([40.3, 40.3])
+
+    at = 40.3
+    seeking = false
+    emit('seeked')
+    at = 40.1 // landed, so nothing pulls it back
+    emit('timeupdate')
+    expect(playhead()).toBe(40.1)
+    expect(requests).toHaveLength(4)
   })
 })
